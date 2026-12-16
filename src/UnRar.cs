@@ -14,8 +14,15 @@ namespace RarEritici
         public bool SizeKnown => Size >= 0 && Size < 0x7fffffff00000000;
     }
 
+    /// <summary>Motorun iki geçişte de kullandığı ortak okuyucu. Dönüş değerleri UnRAR kodlarıdır.</summary>
+    internal interface IArchiveReader : IDisposable
+    {
+        int ReadHeader(out RarEntry e);
+        int Process();
+    }
+
     /// <summary>RARLAB'ın resmi UnRAR64.dll kütüphanesi için ince sarmalayıcı.</summary>
-    internal sealed class UnRar : IDisposable
+    internal sealed class UnRar : IArchiveReader
     {
         internal const int EndArchive = 10, BadData = 12, MissingPassword = 22, BadPassword = 24;
         internal const int MsgProcessData = 1, MsgVolume = 3, MsgPassword = 4, MsgLargeDict = 5;

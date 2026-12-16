@@ -74,6 +74,8 @@ namespace RarEritici
         int volumeIndex;
         long volumeBase, punched, entryBytes, used, peak;
         IntPtr reader;
+        ZipIndex zipIndex;                          // null = RAR
+        ZipReader zipReader;
         SafeFileHandle hole;
         FileStream output;
         string currentPath;
@@ -91,6 +93,11 @@ namespace RarEritici
             var m = Regex.Match(path, @"^(.*\.part)(\d+)(\.[^.\\]+)$", RegexOptions.IgnoreCase);
             if (m.Success && int.TryParse(m.Groups[2].Value, out int n) && n != 1)
                 return MustExist(m.Groups[1].Value + "1".PadLeft(m.Groups[2].Length, '0') + m.Groups[3].Value);
+            m = Regex.Match(path, @"^(.*\.zip\.)(\d{3,})$", RegexOptions.IgnoreCase);
+            if (m.Success) return MustExist(m.Groups[1].Value + "1".PadLeft(m.Groups[2].Length, '0'));
+            // Parçalı ZIP: .z01, .z02, ..., .zip (son parça). Eski adlandırmalı RAR da .z01'e kadar varabilir.
+            m = Regex.Match(path, @"^(.*)\.(zip|z\d\d+)$", RegexOptions.IgnoreCase);
+            if (m.Success && File.Exists(m.Groups[1].Value + ".z01") && !File.Exists(m.Groups[1].Value + ".rar")) return m.Groups[1].Value + ".z01";
             m = Regex.Match(path, @"^(.*)\.[r-z]\d\d$", RegexOptions.IgnoreCase);
             return m.Success ? MustExist(m.Groups[1].Value + ".rar") : path;
         }
@@ -101,7 +108,7 @@ namespace RarEritici
         /// <summary>Arşivin yanında, henüz var olmayan bir klasör önerir.</summary>
         public static string SuggestDestination(string archivePath)
         {
-            string name = Regex.Replace(Path.GetFileNameWithoutExtension(archivePath), @"\.part\d+$", "", RegexOptions.IgnoreCase).TrimEnd('.', ' ');
+            string name = Regex.Replace(Path.GetFileNameWithoutExtension(archivePath), @"\.(part\d+|zip)$", "", RegexOptions.IgnoreCase).TrimEnd('.', ' ');
             return UniqueFolder(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(archivePath)), name == "" ? "arsiv" : name));
         }
 
@@ -143,6 +150,7 @@ namespace RarEritici
             var target = Native.Volume(parent);
             sameDisk = source.Serial == target.Serial;
             sparse = source.Sparse;
+            zipIndex = ZipIndex.IsZip(archive) ? new ZipIndex(archive) : null;
 
             while (true)
             {
@@ -207,11 +215,8 @@ namespace RarEritici
             var known = new Dictionary<string, Known>(StringComparer.OrdinalIgnoreCase);
             try
             {
-                using (var rar = new UnRar(archive, callback))
+                using (var rar = OpenReader())
                 {
-                    Check(rar.OpenResult, null);
-                    // Parçalı (0x01), yeni adlandırmalı (0x10) ama ilk parça (0x100) değil
-                    if ((rar.Flags & 0x111) == 0x11) throw NotFirstVolume();
                     for (int i = 0; ; i++)
                     {
                         if (Cancel) throw new OperationCanceledException();
@@ -240,10 +245,31 @@ namespace RarEritici
             }
         }
 
+        IArchiveReader OpenReader()
+        {
+            if (zipIndex != null) return zipReader = new ZipReader(zipIndex, OnZipData, OnNextVolume, Password);
+            var rar = new UnRar(archive, callback);
+            try
+            {
+                Check(rar.OpenResult, null);
+                // Parçalı (0x01), yeni adlandırmalı (0x10) ama ilk parça (0x100) değil
+                if ((rar.Flags & 0x111) == 0x11) throw NotFirstVolume();
+                return rar;
+            }
+            catch { rar.Dispose(); throw; }
+        }
+
+        /// <summary>Parolayı geçiş başına en çok bir kez sorar; null = vazgeçildi.</summary>
+        string Password()
+        {
+            if (password == null && !passwordAsked) { passwordAsked = true; password = AskPassword(false); }
+            return password;
+        }
+
         static RarException NotFirstVolume() =>
             new RarException("Bu, arşivin ilk parçası değil. İlk parçayı seçin.\nArşive dokunulmadı.");
 
-        void VerifyEntry(UnRar rar, RarEntry e, PathPlanner planner, Dictionary<string, Known> known)
+        void VerifyEntry(IArchiveReader rar, RarEntry e, PathPlanner planner, Dictionary<string, Known> known)
         {
             var plan = new Plan();
             plans.Add(plan);
@@ -275,7 +301,7 @@ namespace RarEritici
             known[e.Name.Replace('/', '\\')] = new Known { Relative = plan.Relative, Size = size };
         }
 
-        void ExtractEntry(UnRar rar, RarEntry e, Plan plan)
+        void ExtractEntry(IArchiveReader rar, RarEntry e, Plan plan)
         {
             if (plan.Relative == null) { Check(rar.Process(), e); return; }
             currentPath = Native.Long(Path.Combine(Destination, plan.Relative));
@@ -346,15 +372,20 @@ namespace RarEritici
                 switch (msg)
                 {
                     case UnRar.MsgProcessData:
-                        OnData(p1, checked((int)p2.ToInt64()));
+                        int count = checked((int)p2.ToInt64());
+                        if (extracting)
+                        {
+                            if (buffer.Length < count) buffer = new byte[count];
+                            Marshal.Copy(p1, buffer, 0, count);
+                        }
+                        OnData(buffer, 0, count);
                         return 1;
                     case UnRar.MsgVolume:
                         if (p2 == IntPtr.Zero) return -1; // Sonraki parça bulunamadı
                         OnNextVolume(Marshal.PtrToStringUni(p1));
                         return 1;
                     case UnRar.MsgPassword:
-                        if (password == null && !passwordAsked) { passwordAsked = true; password = AskPassword(false); }
-                        if (password == null) return -1;
+                        if (Password() == null) return -1;
                         var chars = (password + "\0").ToCharArray();
                         if (chars.Length > p2.ToInt64()) throw new RarException("Parola çok uzun.");
                         Marshal.Copy(chars, 0, p1, chars.Length);
@@ -368,14 +399,25 @@ namespace RarEritici
             catch (Exception ex) { failure = ex; return -1; }
         }
 
-        void OnData(IntPtr data, int count)
+        void OnZipData(byte[] data, int offset, int count)
+        {
+            if (Cancel) throw new OperationCanceledException();
+            OnData(data, offset, count);
+        }
+
+        void OnData(byte[] data, int offset, int count)
         {
             entryBytes += count;
-            if (extracting) Write(data, count);
+            if (extracting) Write(data, offset, count);
             else { used += count; peak = Math.Max(peak, used); }
 
-            if (reader == IntPtr.Zero) reader = Native.FindReader(volumes[volumeIndex].Path);
-            long pos = Native.Position(reader);
+            long pos;
+            if (zipIndex != null) pos = zipReader.Position;
+            else
+            {
+                if (reader == IntPtr.Zero) reader = Native.FindReader(volumes[volumeIndex].Path);
+                pos = Native.Position(reader);
+            }
             Processed = volumeBase + pos;
 
             // Bu konuma kadar olan her şey okundu ve bir daha okunmayacak: alanını geri ver.
@@ -443,17 +485,15 @@ namespace RarEritici
 
         // ------------------------------------------------------------------ Yazma
 
-        void Write(IntPtr data, int count)
+        void Write(byte[] data, int offset, int count)
         {
             if (output == null) throw new RarException("Beklenmeyen veri: " + CurrentFile);
-            if (buffer.Length < count) buffer = new byte[count];
-            Marshal.Copy(data, buffer, 0, count);
             long start = output.Position;
             Retry(() =>
             {
                 BeforeWrite?.Invoke();
                 output.Position = start;
-                output.Write(buffer, 0, count);
+                output.Write(data, offset, count);
             });
             Written += count;
         }

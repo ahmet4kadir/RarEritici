@@ -1,16 +1,25 @@
 # RarEritici
 
-RAR arşivini açarken arşivin kendisini de siler. Böylece **arşiv + çıkan dosyalar için iki kat boş alan gerekmez**.
+**Türkçe** | [English](README.en.md)
+
+RAR ya da ZIP arşivini açarken arşivin kendisini de siler. Böylece **arşiv + çıkan dosyalar için iki kat boş alan gerekmez**.
 
 Örnek: 50 GB'lık bir arşivden 50 GB dosya çıkacaksa normalde 50 GB boş alan ister. RarEritici'ye birkaç yüz MB yeter.
 Sıkıştırma oranı yüksekse aradaki fark kadar yer gerekir (50 GB arşivden 70 GB çıkıyorsa yaklaşık 20 GB).
 
 ## Kullanım
 
-1. `RarEritici.exe`'yi açın, `.rar` dosyasını pencereye sürükleyin. Çok parçalı arşivde herhangi bir parça olur.
+1. `RarEritici.exe`'yi açın, `.rar` ya da `.zip` dosyasını pencereye sürükleyin. Çok parçalı arşivde herhangi bir parça olur.
 2. **Aç ve arşivi sil** düğmesine basıp onaylayın.
 
 Gereksinim: 64 bit Windows 10/11. `UnRAR64.dll`, `RarEritici.exe` ile aynı klasörde kalmalıdır.
+
+### ZIP desteği
+
+- Sıkıştırma: sıkıştırmasız, Deflate, Deflate64. 4 GB'tan büyük dosyalar (ZIP64) desteklenir.
+- Parola: AES-128/192/256 ve eski ZipCrypto.
+- Parçalı: `.zip.001, .zip.002, …` ve `.z01, .z02, …, .zip`.
+- BZip2, LZMA, Zstandard, XZ ve PPMd ile sıkıştırılmış ZIP'ler açılmaz; program bunu baştan söyler ve arşive dokunmaz.
 
 ## Dikkat
 
@@ -33,8 +42,9 @@ Gereksinim: 64 bit Windows 10/11. `UnRAR64.dll`, `RarEritici.exe` ile aynı klas
 | FAT32/exFAT | Sparse desteklenmez: yalnızca biten parçalar silinir. Tek parçalı arşivde kazanç olmaz. |
 | Hedef başka diskte | Erken silmenin yararı yoktur; arşiv ancak her şey başarıyla bitince silinir. |
 
-Açma işini RARLAB'ın resmi `UnRAR64.dll` kütüphanesi yapar. Kütüphanenin kendi çıkarma modu hedef dosyanın tam boyutunu
+Açma işini RAR'da RARLAB'ın resmi `UnRAR64.dll` kütüphanesi yapar. Kütüphanenin kendi çıkarma modu hedef dosyanın tam boyutunu
 baştan ayırdığı için kullanılmaz; veri bellekten alınıp program tarafından yazılır.
+ZIP'i program kendisi okur: sondaki dosya listesi önce belleğe alınır, sonra arşiv baştan sona tek yönde açılır.
 
 ## Derleme ve test
 
@@ -47,6 +57,8 @@ tests\bin\Release\net48\Tests.exe
 ```
 
 Testler gerçek arşivler üretir; bunun için WinRAR kurulu olmalıdır ve yaklaşık 1 GB geçici alan gerekir.
+ZIP testleri için `SEVENZIP` ortam değişkeni `7z.exe` ya da `7za.exe` yolunu göstermelidir; yoksa atlanırlar. `BUYUK=1` ise 5 GB'lık
+ZIP64 testi de çalışır (yaklaşık 11 GB geçici alan).
 
 ## Üçüncü taraf
 

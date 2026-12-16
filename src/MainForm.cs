@@ -32,7 +32,7 @@ namespace RarEritici
             ClientSize = new Size(680, 320);
             StartPosition = FormStartPosition.CenterScreen;
             AllowDrop = true;
-            status.Text = "Bir .rar dosyasını bu pencereye sürükleyin ya da seçin.";
+            status.Text = "Bir .rar ya da .zip dosyasını bu pencereye sürükleyin ya da seçin.";
 
             var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, RowCount = 8 };
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -63,7 +63,7 @@ namespace RarEritici
 
             archiveButton.Click += (s, e) =>
             {
-                using (var d = new OpenFileDialog { Filter = "RAR arşivleri|*.rar;*.r??|Tüm dosyalar|*.*" })
+                using (var d = new OpenFileDialog { Filter = "RAR ve ZIP arşivleri|*.rar;*.r??;*.zip;*.z??;*.zip.0??|Tüm dosyalar|*.*" })
                     if (d.ShowDialog(this) == DialogResult.OK) SetArchive(d.FileName);
             };
             targetButton.Click += (s, e) =>
