@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <ApplicationManifest>..\src\app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\src\Engine.cs;..\src\Native.cs;..\src\PathPlanner.cs;..\src\UnRar.cs" />
+    <None Include="..\lib\UnRAR64.dll" Link="UnRAR64.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
