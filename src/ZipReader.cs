@@ -50,7 +50,7 @@ namespace RarEritici
             return total;
         }
 
-        static RarException Bad(string why) => new RarException("Bu ZIP arşivi açılamıyor: " + why + "\nArşive dokunulmadı.");
+        static RarException Bad(string why) => new RarException(Lang.T("Bu ZIP arşivi açılamıyor: ", "This ZIP archive can't be opened: ") + why + Lang.T("\nArşive dokunulmadı.", "\nThe archive was not touched."));
 
         public ZipIndex(string first)
         {
@@ -78,7 +78,7 @@ namespace RarEritici
                 for (int n = 2; File.Exists(m.Groups[1].Value + "z" + n.ToString("00")); n++)
                     list.Add(m.Groups[1].Value + "z" + n.ToString("00"));
                 string last = m.Groups[1].Value + "zip";
-                if (!File.Exists(last)) throw Bad("son parça bulunamadı (" + Path.GetFileName(last) + ").");
+                if (!File.Exists(last)) throw Bad(Lang.T("son parça bulunamadı (", "the last part was not found (") + Path.GetFileName(last) + ").");
                 list.Add(last);
             }
             return list;
@@ -86,7 +86,7 @@ namespace RarEritici
 
         byte[] ReadAt(long offset, long count)
         {
-            if (offset < 0 || count < 0 || count > 1 << 30 || offset > Length - count) throw Bad("dosya bozuk ya da eksik.");
+            if (offset < 0 || count < 0 || count > 1 << 30 || offset > Length - count) throw Bad(Lang.T("dosya bozuk ya da eksik.", "the file is corrupt or incomplete."));
             var b = new byte[count];
             int done = 0;
             for (int i = 0; i < Paths.Count && done < count; i++)
@@ -97,7 +97,7 @@ namespace RarEritici
                 {
                     f.Position = at - Starts[i];
                     int want = (int)Math.Min(count - done, end - at);
-                    if (ReadFully(f, b, done, want) != want) throw new IOException("Arşiv okunamadı: " + Paths[i]);
+                    if (ReadFully(f, b, done, want) != want) throw new IOException(Lang.T("Arşiv okunamadı: ", "Could not read the archive: ") + Paths[i]);
                     done += want;
                 }
             }
@@ -110,7 +110,7 @@ namespace RarEritici
 
         long Global(uint disk, long offset)
         {
-            if (disk >= Starts.Count) throw Bad("parçalardan biri eksik.");
+            if (disk >= Starts.Count) throw Bad(Lang.T("parçalardan biri eksik.", "one of the parts is missing."));
             return Starts[(int)disk] + offset;
         }
 
@@ -123,7 +123,7 @@ namespace RarEritici
             var t = ReadAt(tailAt, Length - tailAt);
             int e = t.Length - 22;
             while (e >= 0 && !(U32(t, e) == 0x06054b50 && e + 22 + U16(t, e + 20) <= t.Length)) e--;
-            if (e < 0) throw Bad("geçerli bir ZIP değil ya da sonu eksik (indirme yarım kalmış olabilir).");
+            if (e < 0) throw Bad(Lang.T("geçerli bir ZIP değil ya da sonu eksik (indirme yarım kalmış olabilir).", "it is not a valid ZIP or its end is missing (the download may be incomplete)."));
 
             uint disk = U16(t, e + 4), dirDisk = U16(t, e + 6);
             long count = U16(t, e + 10), size = U32(t, e + 12), offset = U32(t, e + 16), dirEnd = tailAt + e;
@@ -133,12 +133,12 @@ namespace RarEritici
                 long at = Global(U32(t, e - 16), I64(t, e - 12));
                 if (!HasSignature(at, 0x06064b50)) at = tailAt + e - 76; // Başına veri eklenmiş arşiv
                 var z = ReadAt(at, 56);
-                if (U32(z, 0) != 0x06064b50) throw Bad("ZIP64 kaydı bozuk.");
+                if (U32(z, 0) != 0x06064b50) throw Bad(Lang.T("ZIP64 kaydı bozuk.", "the ZIP64 record is corrupt."));
                 zip64 = true;
                 disk = U32(z, 16); dirDisk = U32(z, 20); count = I64(z, 32); size = I64(z, 40); offset = I64(z, 48);
                 dirEnd = at;
             }
-            if (disk >= Paths.Count) throw Bad("parçalardan biri eksik.");
+            if (disk >= Paths.Count) throw Bad(Lang.T("parçalardan biri eksik.", "one of the parts is missing."));
 
             long start = Global(dirDisk, offset), bias = 0;
             if (Paths.Count == 1 && start != dirEnd - size && !HasSignature(start, 0x02014b50))
@@ -149,8 +149,8 @@ namespace RarEritici
             var d = ReadAt(start, size);
             int p = 0;
             while (p + 46 <= d.Length && U32(d, p) == 0x02014b50) p = ParseEntry(d, p, bias);
-            if (zip64 ? Entries.Count != count : (Entries.Count & 0xFFFF) != count) throw Bad("dosya listesi bozuk.");
-            if (Entries.Count == 0) throw Bad("arşiv boş.");
+            if (zip64 ? Entries.Count != count : (Entries.Count & 0xFFFF) != count) throw Bad(Lang.T("dosya listesi bozuk.", "the file list is corrupt."));
+            if (Entries.Count == 0) throw Bad(Lang.T("arşiv boş.", "the archive is empty."));
             var sorted = Entries.OrderBy(x => x.Offset).ToList();
             Entries.Clear();
             Entries.AddRange(sorted);
@@ -160,7 +160,7 @@ namespace RarEritici
         {
             int nameLen = U16(d, p + 28), extraLen = U16(d, p + 30), extra = p + 46 + nameLen, end = extra + extraLen;
             int next = end + U16(d, p + 32);
-            if (next > d.Length) throw Bad("dosya listesi bozuk.");
+            if (next > d.Length) throw Bad(Lang.T("dosya listesi bozuk.", "the file list is corrupt."));
             int host = d[p + 5], flags = U16(d, p + 8);
             uint external = U32(d, p + 38), mode = host == 3 || host == 19 ? external >> 16 : 0, disk = U16(d, p + 34);
             long size = U32(d, p + 24), offset = U32(d, p + 42);
@@ -179,7 +179,7 @@ namespace RarEritici
                 {
                     long Take()
                     {
-                        if (v + 8 > stop) throw Bad("ZIP64 kaydı bozuk.");
+                        if (v + 8 > stop) throw Bad(Lang.T("ZIP64 kaydı bozuk.", "the ZIP64 record is corrupt."));
                         v += 8;
                         return I64(d, v - 8);
                     }
@@ -193,7 +193,7 @@ namespace RarEritici
                     z.CheckCrc = U16(d, v) == 1; // AE-2 sağlama yazmaz, yerine HMAC denetlenir
                     z.AesStrength = d[v + 4];
                     z.Method = U16(d, v + 5);
-                    if (z.AesStrength < 1 || z.AesStrength > 3) throw Bad("bilinmeyen şifreleme.");
+                    if (z.AesStrength < 1 || z.AesStrength > 3) throw Bad(Lang.T("bilinmeyen şifreleme.", "unknown encryption."));
                 }
                 else if (id == 0x7075 && len > 5 && d[v] == 1 && U32(d, v + 1) == Crc32.Update(0, raw, 0, raw.Length))
                     unicodeName = Encoding.UTF8.GetString(d, v + 5, len - 5);
@@ -215,10 +215,10 @@ namespace RarEritici
             // Eski şifreleme yanlış parolayı kesin ayırt edemez (UnpVer < 50); Engine.Check buna bakar.
             info.UnpVer = z.AesStrength > 0 ? 50u : 20u;
             info.Flags = (dir ? 0x20u : 0) | ((flags & 1) != 0 ? 4u : 0);
-            if (size < 0 || z.Packed < 0 || offset < 0) throw Bad("dosya listesi bozuk.");
-            if ((flags & 0x2040) != 0 || (z.AesStrength == 0 && z.Method == 99)) throw Bad("desteklenmeyen şifreleme.");
+            if (size < 0 || z.Packed < 0 || offset < 0) throw Bad(Lang.T("dosya listesi bozuk.", "the file list is corrupt."));
+            if ((flags & 0x2040) != 0 || (z.AesStrength == 0 && z.Method == 99)) throw Bad(Lang.T("desteklenmeyen şifreleme.", "unsupported encryption."));
             if (!dir && z.Method != 0 && z.Method != 8 && z.Method != 9)
-                throw Bad("desteklenmeyen sıkıştırma yöntemi (" + MethodName(z.Method) + "): " + info.Name);
+                throw Bad(Lang.T("desteklenmeyen sıkıştırma yöntemi (", "unsupported compression method (") + MethodName(z.Method) + "): " + info.Name);
             z.Offset = Global(disk, offset) + bias;
             Entries.Add(z);
             return next;

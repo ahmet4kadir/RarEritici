@@ -58,45 +58,45 @@ namespace RarEritici
         internal static SafeFileHandle Open(string path, bool write)
         {
             var h = CreateFile(Long(path), GENERIC_READ | (write ? GENERIC_WRITE : 0), 7, IntPtr.Zero, 3, 0, IntPtr.Zero);
-            if (h.IsInvalid) throw Error(path + " açılamadı");
+            if (h.IsInvalid) throw Error(Lang.T("Açılamadı: ", "Could not open ") + path);
             return h;
         }
 
         internal static FileInfoByHandle Info(SafeFileHandle h)
         {
-            if (!GetFileInformationByHandle(h.DangerousGetHandle(), out var i)) throw Error("Dosya bilgisi okunamadı");
+            if (!GetFileInformationByHandle(h.DangerousGetHandle(), out var i)) throw Error(Lang.T("Dosya bilgisi okunamadı", "Could not read file information"));
             return i;
         }
 
         internal static void SetSparse(SafeFileHandle h)
         {
             if (!DeviceIoControl(h, FSCTL_SET_SPARSE, null, 0, IntPtr.Zero, 0, out _, IntPtr.Zero))
-                throw Error("Arşiv sparse yapılamadı");
+                throw Error(Lang.T("Arşiv sparse yapılamadı", "Could not make the archive sparse"));
         }
 
         /// <summary>[from, to) aralığının diskteki alanını geri verir; dosya boyutu değişmez.</summary>
         internal static void Punch(SafeFileHandle h, long from, long to)
         {
             if (!DeviceIoControl(h, FSCTL_SET_ZERO_DATA, new[] { from, to }, 16, IntPtr.Zero, 0, out _, IntPtr.Zero))
-                throw Error("Arşivin okunan kısmı boşaltılamadı");
+                throw Error(Lang.T("Arşivin okunan kısmı boşaltılamadı", "Could not free the part of the archive already read"));
         }
 
         internal static long Position(IntPtr h)
         {
-            if (!SetFilePointerEx(h, 0, out var pos, 1)) throw Error("Arşiv konumu okunamadı");
+            if (!SetFilePointerEx(h, 0, out var pos, 1)) throw Error(Lang.T("Arşiv konumu okunamadı", "Could not read the archive position"));
             return pos;
         }
 
         internal static long AllocatedSize(string path)
         {
             uint low = GetCompressedFileSize(Long(path), out uint high);
-            if (low == 0xFFFFFFFF && Marshal.GetLastWin32Error() != 0) throw Error(path + " boyutu okunamadı");
+            if (low == 0xFFFFFFFF && Marshal.GetLastWin32Error() != 0) throw Error(Lang.T("Boyut okunamadı: ", "Could not read the size of ") + path);
             return ((long)high << 32) | low;
         }
 
         internal static long FreeSpace(string dir)
         {
-            if (!GetDiskFreeSpaceEx(dir, out var free, out _, out _)) throw Error("Boş alan okunamadı");
+            if (!GetDiskFreeSpaceEx(dir, out var free, out _, out _)) throw Error(Lang.T("Boş alan okunamadı", "Could not read free space"));
             return free;
         }
 
@@ -106,7 +106,7 @@ namespace RarEritici
             var fs = new StringBuilder(64);
             if (!GetVolumePathName(path, root, root.Capacity) ||
                 !GetVolumeInformation(root.ToString(), null, 0, out var serial, out _, out var flags, fs, fs.Capacity))
-                throw Error("Disk bilgisi okunamadı");
+                throw Error(Lang.T("Disk bilgisi okunamadı", "Could not read drive information"));
             return (serial, (flags & FILE_SUPPORTS_SPARSE_FILES) != 0, fs.ToString());
         }
 
@@ -127,7 +127,7 @@ namespace RarEritici
                         // 51 = ProcessHandleInformation
                         int st = NtQueryInformationProcess(new IntPtr(-1), 51, buf, size, out _);
                         if (st == unchecked((int)0xC0000004)) continue; // Arabellek küçük
-                        if (st != 0) throw new IOException("Süreç tanıtıcıları okunamadı (0x" + st.ToString("X") + ")");
+                        if (st != 0) throw new IOException(Lang.T("Süreç tanıtıcıları okunamadı (0x", "Could not read process handles (0x") + st.ToString("X") + ")");
 
                         const int Entry = 40, First = 16, TypeOffset = 28;
                         long count = Marshal.ReadInt64(buf);
@@ -142,10 +142,10 @@ namespace RarEritici
                             IntPtr h = Marshal.ReadIntPtr(buf, First + i * Entry);
                             if (h == probe.DangerousGetHandle() || Marshal.ReadInt32(buf, First + i * Entry + TypeOffset) != fileType) continue;
                             if (!GetFileInformationByHandle(h, out var info) || !info.SameFile(target)) continue;
-                            if (found != IntPtr.Zero) throw new IOException("Arşiv bu süreçte birden çok kez açık; güvenli biçimde devam edilemiyor.");
+                            if (found != IntPtr.Zero) throw new IOException(Lang.T("Arşiv bu süreçte birden çok kez açık; güvenli biçimde devam edilemiyor.", "The archive is open more than once in this process; can't continue safely."));
                             found = h;
                         }
-                        if (found == IntPtr.Zero) throw new IOException("Arşivin okuma konumu bulunamadı.");
+                        if (found == IntPtr.Zero) throw new IOException(Lang.T("Arşivin okuma konumu bulunamadı.", "Could not find the archive's read position."));
                         return found;
                     }
                     finally { Marshal.FreeHGlobal(buf); }

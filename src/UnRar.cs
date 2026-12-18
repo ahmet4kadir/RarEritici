@@ -126,14 +126,14 @@ namespace RarEritici
         {
             switch (code)
             {
-                case 11: return "Bellek yetersiz.";
-                case 12: return "Arşiv bozuk (sağlama hatası).";
-                case 13: case 14: return "Bu dosya geçerli bir RAR arşivi değil.";
-                case 15: return "Arşiv ya da sonraki parçası açılamadı. Bütün parçalar aynı klasörde mi?";
-                case 18: return "Arşiv okunurken disk hatası oluştu.";
-                case 24: return "Parola yanlış.";
-                case 25: return "Arşivin sözlük boyutu çok büyük.";
-                default: return "UnRAR hatası (kod " + code + ").";
+                case 11: return Lang.T("Bellek yetersiz.", "Not enough memory.");
+                case 12: return Lang.T("Arşiv bozuk (sağlama hatası).", "The archive is corrupt (checksum error).");
+                case 13: case 14: return Lang.T("Bu dosya geçerli bir RAR arşivi değil.", "This file is not a valid RAR archive.");
+                case 15: return Lang.T("Arşiv ya da sonraki parçası açılamadı. Bütün parçalar aynı klasörde mi?", "The archive or its next part could not be opened. Are all parts in the same folder?");
+                case 18: return Lang.T("Arşiv okunurken disk hatası oluştu.", "A disk error occurred while reading the archive.");
+                case 24: return Lang.T("Parola yanlış.", "Wrong password.");
+                case 25: return Lang.T("Arşivin sözlük boyutu çok büyük.", "The archive's dictionary size is too large.");
+                default: return Lang.T("UnRAR hatası (kod ", "UnRAR error (code ") + code + ").";
             }
         }
     }

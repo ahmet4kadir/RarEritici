@@ -7,12 +7,13 @@ A Windows app that deletes a RAR or ZIP archive while extracting it, so **you do
 Example: extracting 50 GB of files from a 50 GB archive normally needs another 50 GB of free space. RarEritici needs a few hundred MB.
 If the archive is well compressed, you need roughly the difference (a 50 GB archive that unpacks to 70 GB needs about 20 GB).
 
-The app's interface is in Turkish.
+The interface is available in English and Turkish. It starts in your Windows display language (English unless that is Turkish);
+you can switch in the window and your choice is remembered.
 
 ## Usage
 
 1. Open `RarEritici.exe` and drag a `.rar` or `.zip` file onto the window. For multi-part archives, any part will do.
-2. Click **Aç ve arşivi sil** (Extract and delete archive) and confirm.
+2. Click **Extract and delete archive** and confirm.
 
 Requires 64-bit Windows 10/11. Keep `UnRAR64.dll` in the same folder as `RarEritici.exe`.
 
@@ -32,7 +33,7 @@ Requires 64-bit Windows 10/11. Keep `UnRAR64.dll` in the same folder as `RarErit
   Don't use it on irreplaceable, only copies.
 - If the disk fills up during extraction, the app pauses and continues by itself once space is available.
 - Symbolic links, NTFS permissions, alternate data streams and archive comments are not extracted. Skipped links are listed in
-  `RarEritici-notlar.txt` in the output folder.
+  `RarEritici-notes.txt` (`RarEritici-notlar.txt` in the Turkish interface) in the output folder.
 - If the archive is in a OneDrive folder, OneDrive may try to sync it during the job. Extract large archives outside OneDrive.
 
 ## How it works

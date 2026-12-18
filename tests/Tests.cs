@@ -179,6 +179,24 @@ namespace RarEritici
                     Eq(p.Add("..", false), "adsiz");
                     Eq(p.Add("..", true), "");
                 });
+                Test("Dil seçimi ve İngilizce iletiler", () =>
+                {
+                    var tr = System.Globalization.CultureInfo.GetCultureInfo("tr-TR");
+                    var de = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+                    True(!Lang.Choose(null, tr) && Lang.Choose(null, de), "sistem dili");
+                    True(Lang.Choose("en", tr) && !Lang.Choose("tr", de), "kayıtlı seçim");
+                    Eq(Engine.Size(3 << 19), "1,5 MB");
+                    Lang.Use(true);
+                    try
+                    {
+                        Eq(Engine.Size(3 << 19), "1.5 MB");
+                        string a = Path.Combine(NewDir(), "sahte.rar");
+                        File.WriteAllText(a, new string('x', 5000));
+                        try { new Engine(a, Out(a)).Run(); True(false, "hata gelmedi"); }
+                        catch (RarException ex) { True(ex.Message.Contains("not a valid RAR") && ex.Message.EndsWith("The archive was not touched."), ex.Message); }
+                    }
+                    finally { Lang.Use(false); }
+                });
                 if (File.Exists(SevenZip)) ZipTests(big, mixed);
                 else Console.WriteLine("ATLANDI  ZIP testleri (SEVENZIP ayarlı değil)");
             }

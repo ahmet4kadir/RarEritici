@@ -10,6 +10,8 @@ namespace RarEritici
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            Lang.Load();
+            Theme.Load();
             Application.Run(new MainForm(args.Length > 0 ? args[0] : null));
         }
     }

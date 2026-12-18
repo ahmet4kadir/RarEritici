@@ -1,119 +1,295 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 
 namespace RarEritici
 {
+    /// <summary>Tek pencere, dört ekran: boş → hazır → çalışıyor → sonuç.</summary>
     internal sealed class MainForm : Form
     {
-        readonly TextBox archiveBox = new TextBox { Dock = DockStyle.Fill, ReadOnly = true };
-        readonly TextBox targetBox = new TextBox { Dock = DockStyle.Fill };
-        readonly Button archiveButton = new Button { Text = "Arşiv seç…", Size = new Size(130, 30), Margin = new Padding(6, 1, 3, 3) };
-        readonly Button targetButton = new Button { Text = "Konum seç…", Size = new Size(130, 30), Margin = new Padding(6, 1, 3, 3) };
-        readonly Button startButton = new Button { Text = "Aç ve arşivi sil", AutoSize = true, Enabled = false, Padding = new Padding(12, 4, 12, 4) };
-        readonly Button cancelButton = new Button { Text = "İptal", AutoSize = true, Enabled = false, Padding = new Padding(12, 4, 12, 4) };
-        readonly ProgressBar bar = new ProgressBar { Dock = DockStyle.Fill, Maximum = 1000 };
-        readonly Label status = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.BottomLeft };
-        readonly Label detail = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, ForeColor = SystemColors.GrayText };
-        readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 200 };
+        const int W = 600, H = 460, Pad = 28, Inner = W - 2 * Pad; // 96 DPI'da piksel
+        const TextFormatFlags PathText = TextFormatFlags.PathEllipsis | TextFormatFlags.VerticalCenter;
+
+        readonly Panel emptyView, readyView, workView, resultView;
+        readonly ToolTip tips = new ToolTip();
+
+        // Boş
+        readonly DropZone drop = new DropZone();
+        readonly LanguageSwitch emptyLanguage = new LanguageSwitch(), readyLanguage = new LanguageSwitch();
+
+        // Hazır
+        readonly Card fileCard = new Card();
+        readonly TextLabel fileName = new TextLabel(Theme.Strong, Theme.Text) { Flags = PathText };
+        readonly TextLabel fileInfo = new TextLabel(Theme.Small, Theme.Muted) { Flags = PathText };
+        readonly FlatButton archiveButton = new FlatButton("", ButtonKind.Secondary);
+        readonly TextBox targetBox = new TextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Surface, ForeColor = Theme.Text };
+        readonly FlatButton targetButton = new FlatButton("", ButtonKind.Secondary);
+        readonly FlatButton startButton = new FlatButton("", ButtonKind.Primary);
+
+        // Çalışıyor
+        readonly Steps steps = new Steps();
+        readonly TextLabel workTitle = new TextLabel(Theme.Title, Theme.Text);
+        readonly TextLabel workNote = new TextLabel(Theme.Body, Theme.Muted);
+        readonly TextLabel percent = new TextLabel(Theme.Huge, Theme.Text) { Flags = TextFormatFlags.Right | TextFormatFlags.VerticalCenter };
+        readonly ProgressLine bar = new ProgressLine();
+        readonly TextLabel currentFile = new TextLabel(Theme.Small, Theme.Muted) { Flags = PathText };
+        readonly TextLabel leftCaption = new TextLabel(Theme.Small, Theme.Muted), leftValue = new TextLabel(Theme.Strong, Theme.Text);
+        readonly TextLabel rightCaption = new TextLabel(Theme.Small, Theme.Muted), rightValue = new TextLabel(Theme.Strong, Theme.Text);
+        readonly Card waitCard = new Card { Line = Theme.Warning, Visible = false };
+        readonly TextLabel waitReason = new TextLabel(Theme.Small, Theme.Muted);
+        readonly FlatButton cancelButton = new FlatButton("", ButtonKind.Secondary);
+
+        // Sonuç
+        readonly IconCircle resultIcon = new IconCircle();
+        readonly TextLabel resultTitle = new TextLabel(Theme.Title, Theme.Text) { Flags = Theme.Centered };
+        readonly TextLabel resultText = new TextLabel(Theme.Body, Theme.Muted)
+        {
+            Flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.EndEllipsis
+        };
+        readonly TextLabel resultPath = new TextLabel(Theme.Small, Theme.Muted) { Flags = Theme.Centered | TextFormatFlags.PathEllipsis };
+        readonly FlatButton openButton = new FlatButton("", ButtonKind.Primary);
+        readonly FlatButton retryButton = new FlatButton("", ButtonKind.Primary);
+        readonly FlatButton newButton = new FlatButton("", ButtonKind.Secondary);
+
+        readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 50 };
+        readonly List<Action> texts = new List<Action>();
+        string archive;
         Engine engine;
         bool closeWhenStopped;
 
         public MainForm(string initial)
         {
             SuspendLayout();
+            AutoScaleMode = AutoScaleMode.None; // Ölçüler Theme.S ile ölçeklenir
             Text = "RarEritici";
-            AutoScaleDimensions = new SizeF(96, 96);
-            AutoScaleMode = AutoScaleMode.Dpi;
-            Font = new Font("Segoe UI", 10f);
-            ClientSize = new Size(680, 320);
+            Font = Theme.Body;
+            BackColor = Theme.Page;
+            ForeColor = Theme.Text;
+            ClientSize = new Size(Theme.S(W), Theme.S(H));
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             AllowDrop = true;
-            status.Text = "Bir .rar ya da .zip dosyasını bu pencereye sürükleyin ya da seçin.";
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
 
-            var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, RowCount = 8 };
-            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            for (int i = 0; i < 4; i++) grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
-            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
-            grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            Label Caption(string t) => new Label { Text = t, AutoSize = true, Margin = new Padding(3, 4, 3, 0) };
-            void Wide(Control c, int row) { grid.Controls.Add(c, 0, row); grid.SetColumnSpan(c, 2); }
-            grid.Controls.Add(Caption("Arşiv (çok parçalıysa herhangi bir parça)"), 0, 0);
-            grid.Controls.Add(archiveBox, 0, 1);
-            grid.Controls.Add(archiveButton, 1, 1);
-            grid.Controls.Add(Caption("Çıkarılacak klasör"), 0, 2);
-            grid.Controls.Add(targetBox, 0, 3);
-            grid.Controls.Add(targetButton, 1, 3);
-            Wide(status, 4);
-            Wide(detail, 5);
-            Wide(bar, 6);
-            var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Margin = new Padding(0, 8, 0, 0) };
-            buttons.Controls.Add(startButton);
-            buttons.Controls.Add(cancelButton);
-            Wide(buttons, 7);
-            Controls.Add(grid);
-            ResumeLayout(true);
-            MinimumSize = Size;
+            emptyView = View();
+            Put(emptyView, drop, Pad, Pad, Inner, 356);
+            Put(emptyView, Say(new TextLabel(Theme.Small, Theme.Muted), "Önce arşivin tamamı doğrulanır; sorun varsa hiçbir şey silinmez.",
+                "The archive is checked first; on any problem nothing is deleted."), Pad, 399, Inner - 146, 32);
+            Put(emptyView, emptyLanguage, W - Pad - 136, 400, 136, 30);
 
-            archiveButton.Click += (s, e) =>
+            readyView = View();
+            Put(readyView, Say(new TextLabel(Theme.Title, Theme.Text), "Açmaya hazır", "Ready to extract"), Pad, 24, Inner - 146, 34);
+            Put(readyView, readyLanguage, W - Pad - 136, 26, 136, 30);
+            Put(readyView, fileCard, Pad, 74, Inner, 76);
+            Put(fileCard, new IconCircle(), 16, 16, 44, 44);
+            Put(fileCard, fileName, 74, 16, Inner - 200, 24);
+            Put(fileCard, fileInfo, 74, 40, Inner - 200, 20);
+            Put(fileCard, archiveButton, Inner - 112, 20, 96, 36);
+            Put(readyView, Say(new TextLabel(Theme.Strong, Theme.Text), "Çıkarılacak klasör", "Extract to"), Pad, 170, Inner, 22);
+            var targetCard = new Card();
+            Put(readyView, targetCard, Pad, 198, Inner - 126, 40);
+            Put(targetCard, targetBox, 12, 0, Inner - 150, 20);
+            targetBox.Top = (targetCard.Height - targetBox.Height) / 2;
+            targetCard.Click += (s, e) => targetBox.Focus();
+            Put(readyView, targetButton, W - Pad - 116, 198, 116, 40);
+            var warning = new Card();
+            var warningIcon = new IconCircle();
+            warningIcon.Set(Glyph.Warning, Theme.Warning);
+            Put(readyView, warning, Pad, 262, Inner, 92);
+            Put(warning, warningIcon, 16, 24, 44, 44);
+            Put(warning, Say(new TextLabel(Theme.Strong, Theme.Text), "Arşiv kalıcı olarak silinir", "The archive is permanently deleted"), 74, 12, Inner - 90, 24);
+            Put(warning, Say(new TextLabel(Theme.Small, Theme.Muted) { Flags = TextFormatFlags.WordBreak },
+                "Önce tamamı doğrulanır; sorun varsa hiçbir şey silinmez. Açma başladıktan sonra iptal edilirse kalan dosyalar kurtarılamaz.",
+                "It is checked first; on any problem nothing is deleted. If you cancel once extraction has started, the remaining files are lost."),
+                74, 38, Inner - 90, 44);
+            Put(readyView, startButton, W - Pad - 206, H - Pad - 42, 206, 42);
+
+            workView = View();
+            Put(workView, steps, Pad, 28, Inner, 28);
+            Put(workView, workTitle, Pad, 84, Inner - 130, 34);
+            Put(workView, workNote, Pad, 118, Inner - 130, 24);
+            Put(workView, percent, W - Pad - 126, 88, 126, 48);
+            Put(workView, bar, Pad, 156, Inner, 12);
+            Put(workView, currentFile, Pad, 176, Inner, 22);
+            const int half = (Inner - 14) / 2;
+            void Stat(int x, TextLabel caption, TextLabel value)
             {
-                using (var d = new OpenFileDialog { Filter = "RAR ve ZIP arşivleri|*.rar;*.r??;*.zip;*.z??;*.zip.0??|Tüm dosyalar|*.*" })
-                    if (d.ShowDialog(this) == DialogResult.OK) SetArchive(d.FileName);
-            };
+                var c = new Card();
+                Put(workView, c, x, 214, half, 70);
+                Put(c, caption, 16, 12, half - 32, 20);
+                Put(c, value, 16, 34, half - 32, 24);
+            }
+            Stat(Pad, leftCaption, leftValue);
+            Stat(Pad + half + 14, rightCaption, rightValue);
+            Put(workView, waitCard, Pad, 298, Inner, 72);
+            Put(waitCard, Say(new TextLabel(Theme.Strong, Theme.Warning), "Yazılamıyor, bekleniyor. Sorunu giderince kendiliğinden sürer.",
+                "Can't write, waiting. It resumes once the problem is fixed."), 16, 12, Inner - 32, 24);
+            Put(waitCard, waitReason, 16, 38, Inner - 32, 22);
+            Put(workView, cancelButton, W - Pad - 130, H - Pad - 42, 130, 42);
+
+            resultView = View();
+            Put(resultView, resultIcon, (W - 76) / 2, 54, 76, 76);
+            Put(resultView, resultTitle, Pad, 148, Inner, 36);
+            Put(resultView, resultText, Pad + 20, 192, Inner - 40, 122);
+            Put(resultView, resultPath, Pad, 322, Inner, 24);
+            Put(resultView, openButton, W / 2 + 6, H - Pad - 52, 150, 42);
+            Put(resultView, retryButton, W / 2 + 6, H - Pad - 52, 150, 42);
+            Put(resultView, newButton, W / 2 - 156, H - Pad - 52, 150, 42);
+
+            Say(drop, "Arşivi buraya sürükleyin ya da seçin", "Drop an archive here or choose one");
+            Say(archiveButton, "Değiştir…", "Change…");
+            Say(targetButton, "Konum seç…", "Browse…");
+            Say(startButton, "Aç ve arşivi sil", "Extract and delete archive");
+            Say(rightCaption, "Arşivden silinen", "Deleted from archive");
+            Say(openButton, "Klasörü aç", "Open folder");
+            Say(retryButton, "Yeniden dene", "Try again");
+            Say(newButton, "Başka arşiv aç", "Open another");
+            emptyLanguage.Changed += ApplyLanguage;
+            readyLanguage.Changed += ApplyLanguage;
+            ApplyLanguage();
+
+            Show(emptyView);
+            ResumeLayout(true);
+
+            drop.Click += (s, e) => PickArchive();
+            archiveButton.Click += (s, e) => PickArchive();
+            newButton.Click += (s, e) => { Show(emptyView); drop.Focus(); };
+            retryButton.Click += (s, e) => { Show(readyView); startButton.Focus(); };
+            openButton.Click += (s, e) => OpenFolder(resultPath.Text);
             targetButton.Click += (s, e) =>
             {
-                using (var d = new FolderBrowserDialog { Description = "İçine yeni klasör açılacak konum" })
+                using (var d = new FolderBrowserDialog { Description = Lang.T("İçine yeni klasör açılacak konum", "Where to create the new folder") })
                     if (d.ShowDialog(this) == DialogResult.OK)
-                        targetBox.Text = Path.Combine(d.SelectedPath, archiveBox.Text == "" ? "" : Path.GetFileName(Engine.SuggestDestination(archiveBox.Text)));
+                        targetBox.Text = Path.Combine(d.SelectedPath, Path.GetFileName(Engine.SuggestDestination(archive)));
             };
+            targetBox.TextChanged += (s, e) => startButton.Enabled = targetBox.Text.Trim() != "";
             startButton.Click += (s, e) => StartWork();
             cancelButton.Click += (s, e) => TryCancel();
             timer.Tick += (s, e) => ShowProgress();
-            DragEnter += (s, e) => e.Effect = engine == null && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
-            DragDrop += (s, e) => { if (engine == null) SetArchive(((string[])e.Data.GetData(DataFormats.FileDrop))[0]); };
+            DragEnter += (s, e) =>
+            {
+                bool ok = engine == null && e.Data.GetDataPresent(DataFormats.FileDrop);
+                e.Effect = ok ? DragDropEffects.Copy : DragDropEffects.None;
+                Highlight(ok);
+            };
+            DragLeave += (s, e) => Highlight(false);
+            DragDrop += (s, e) =>
+            {
+                Highlight(false);
+                if (engine != null || !(e.Data.GetData(DataFormats.FileDrop) is string[] files) || files.Length == 0) return;
+                BeginInvoke((Action)(() => { Activate(); SetArchive(files[0]); })); // Uyarı çıkarsa Gezgin beklemesin
+            };
             FormClosing += (s, e) =>
             {
                 if (engine == null) return;
                 e.Cancel = true;
                 if (TryCancel()) closeWhenStopped = true;
             };
-            if (initial != null) SetArchive(initial);
+            if (initial != null) Shown += (s, e) => SetArchive(initial);
+        }
+
+        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.TitleBar(this); }
+
+        /// <summary>Metni iki dilde kaydeder; ApplyLanguage geçerli dili yazar.</summary>
+        Control Say(Control c, string turkish, string english)
+        {
+            texts.Add(() => c.Text = Lang.T(turkish, english));
+            return c;
+        }
+
+        void ApplyLanguage()
+        {
+            foreach (var apply in texts) apply();
+            archiveButton.AccessibleName = Lang.T("Başka arşiv seç", "Choose another archive");
+            targetBox.AccessibleName = Lang.T("Çıkarılacak klasör", "Extract to");
+            bar.AccessibleName = Lang.T("İlerleme", "Progress");
+            emptyLanguage.Sync();
+            readyLanguage.Sync();
+            drop.Invalidate();
+            if (archive != null) ShowFileInfo();
+        }
+
+        void ShowFileInfo()
+        {
+            bool parts = Regex.IsMatch(archive, @"(\.part\d+\.[^.\\]+|\.zip\.\d{3,}|\.z01)$", RegexOptions.IgnoreCase) || File.Exists(Path.ChangeExtension(archive, ".r00"));
+            string size = parts ? Lang.T("Çok parçalı arşiv", "Multi-part archive") : File.Exists(archive) ? Engine.Size(new FileInfo(archive).Length) : "?";
+            fileInfo.Text = size + "  •  " + Path.GetDirectoryName(archive);
+        }
+
+        Panel View()
+        {
+            var p = new Panel { Dock = DockStyle.Fill, Visible = false };
+            Controls.Add(p);
+            return p;
+        }
+
+        static void Put(Control parent, Control c, int x, int y, int w, int h)
+        {
+            c.Bounds = new Rectangle(Theme.S(x), Theme.S(y), Theme.S(w), Theme.S(h));
+            parent.Controls.Add(c);
+        }
+
+        void Show(Panel view)
+        {
+            view.Visible = true;
+            foreach (var v in new[] { emptyView, readyView, workView, resultView }) if (v != view) v.Visible = false;
+        }
+
+        void Highlight(bool on) { drop.Hot = on; fileCard.Hot = on; }
+
+        void PickArchive()
+        {
+            using (var d = new OpenFileDialog { Filter = Lang.T("RAR ve ZIP arşivleri", "RAR and ZIP archives") + "|*.rar;*.r??;*.zip;*.z??;*.zip.0??|" + Lang.T("Tüm dosyalar", "All files") + "|*.*" })
+                if (d.ShowDialog(this) == DialogResult.OK) SetArchive(d.FileName);
         }
 
         void SetArchive(string path)
         {
+            if (engine != null) return;
             try
             {
-                if (!File.Exists(path)) throw new RarException("Dosya bulunamadı: " + path);
+                if (!File.Exists(path)) throw new RarException(Lang.T("Dosya bulunamadı: ", "File not found: ") + path);
                 path = Engine.FirstVolume(Path.GetFullPath(path));
-                archiveBox.Text = path;
-                targetBox.Text = Engine.SuggestDestination(path);
-                startButton.Enabled = true;
-                status.Text = "Hazır. Önce arşiv doğrulanır, sonra açılırken silinir.";
-                detail.Text = "";
-                bar.Value = 0;
+                string target = Engine.SuggestDestination(path);
+                fileName.Text = Path.GetFileName(path);
+                tips.SetToolTip(fileName, path);
+                tips.SetToolTip(fileInfo, path);
+                archive = path;
+                ShowFileInfo();
+                targetBox.Text = target;
+                Show(readyView);
+                startButton.Focus();
             }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            catch (Exception ex) { Dialog.Tell(this, Lang.T("Arşiv açılamadı", "Couldn't open the archive"), ex.Message); }
         }
 
         void StartWork()
         {
-            if (MessageBox.Show(this,
-                    "Bu işlem arşivi KALICI olarak siler (çöp kutusuna gitmez):\n\n" + archiveBox.Text +
-                    "\n\nÖnce arşivin tamamı doğrulanır; bozuksa ya da yer yetmiyorsa hiçbir şey silinmez. " +
-                    "Çıkarma başladıktan sonra iptal edilirse veya elektrik kesilirse kalan dosyalar kurtarılamaz.\n\nDevam edilsin mi?",
-                    Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (!Dialog.Confirm(this, Lang.T("Arşiv silinsin mi?", "Delete the archive?"),
+                    Path.GetFileName(archive) + Lang.T(
+                        " açılırken kalıcı olarak silinir, çöp kutusuna gitmez.\n\n" +
+                        "Önce arşivin tamamı doğrulanır; bozuksa ya da yer yetmiyorsa hiçbir şey silinmez. " +
+                        "Çıkarma başladıktan sonra iptal edilirse veya elektrik kesilirse kalan dosyalar kurtarılamaz.",
+                        " is permanently deleted while it is extracted; it does not go to the Recycle Bin.\n\n" +
+                        "The whole archive is checked first. If it is corrupt or there is not enough space, nothing is deleted. " +
+                        "If you cancel or lose power after extraction has started, the remaining files can't be recovered."),
+                    startButton.Text, Lang.T("Vazgeç", "Cancel"))) return;
             Engine work;
-            try { work = new Engine(archiveBox.Text, targetBox.Text) { AskPassword = AskPassword }; }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            try { work = new Engine(archive, targetBox.Text) { AskPassword = AskPassword }; }
+            catch (Exception ex) { Dialog.Tell(this, Lang.T("Başlatılamadı", "Couldn't start"), ex.Message); return; }
             engine = work;
-            SetBusy(true);
+            cancelButton.Enabled = true;
+            cancelButton.Text = Lang.T("İptal", "Cancel");
+            bar.Advance(0, Theme.Accent);
+            ShowProgress();
+            Show(workView);
+            timer.Start();
             new Thread(() =>
             {
                 Exception error = null;
@@ -124,99 +300,85 @@ namespace RarEritici
             }) { Name = "RarEritici" }.Start();
         }
 
-        void SetBusy(bool busy)
-        {
-            startButton.Enabled = !busy;
-            cancelButton.Enabled = busy;
-            archiveButton.Enabled = targetButton.Enabled = targetBox.Enabled = !busy;
-            timer.Enabled = busy;
-        }
-
         void ShowProgress()
         {
             var e = engine;
             if (e == null) return;
-            bar.Value = (int)Math.Min(1000, e.Processed * 1000 / Math.Max(1, e.Total));
+            bool extracting = e.Stage == Stage.Extracting || e.Stage == Stage.Done;
             string wait = e.WaitReason;
-            if (wait != null)
-            {
-                status.Text = "Yazılamıyor, bekleniyor. Sorunu giderin (ör. yer açın), kendiliğinden devam eder.";
-                detail.Text = wait;
-            }
-            else if (e.Stage == Stage.Verifying)
-            {
-                status.Text = "1/2 Doğrulanıyor (henüz hiçbir şey silinmiyor): " + e.CurrentFile;
-                detail.Text = Engine.Size(e.Processed) + " / " + Engine.Size(e.Total);
-            }
-            else if (e.Stage == Stage.Extracting)
-            {
-                status.Text = "2/2 Açılıyor: " + e.CurrentFile;
-                detail.Text = "Yazılan: " + Engine.Size(e.Written) + " / " + Engine.Size(e.UnpackedSize) +
-                              "   •   Arşivden silinen: " + Engine.Size(e.Freed) + " / " + Engine.Size(e.Total);
-            }
+            double part = Math.Min(1, e.Processed / (double)Math.Max(1, e.Total));
+            steps.Current = extracting ? 1 : 0;
+            workTitle.Text = extracting ? Lang.T("Dosyalar açılıyor", "Extracting files") : Lang.T("Arşiv doğrulanıyor", "Checking the archive");
+            workNote.Text = extracting
+                ? Lang.T("Arşiv açıldıkça siliniyor. Lütfen kapatmayın.", "The archive is being deleted as it goes. Please don't close.")
+                : Lang.T("Henüz hiçbir şey silinmiyor.", "Nothing is being deleted yet.");
+            percent.Text = ProgressLine.Percent(part);
+            bar.Advance(part, wait == null ? Theme.Accent : Theme.Warning);
+            currentFile.Text = e.CurrentFile;
+            leftCaption.Text = extracting ? Lang.T("Yazılan", "Written") : Lang.T("Okunan", "Read");
+            leftValue.Text = extracting ? Engine.Size(e.Written) + " / " + Engine.Size(e.UnpackedSize) : Engine.Size(e.Processed) + " / " + Engine.Size(e.Total);
+            rightValue.Text = Engine.Size(e.Freed) + " / " + Engine.Size(e.Total);
+            if (wait != null) waitReason.Text = wait;
+            waitCard.Visible = wait != null;
         }
 
         bool TryCancel()
         {
             if (engine == null) return false;
-            if (engine.Destroyed && MessageBox.Show(this,
-                    "Arşivin bir kısmı silindi. Şimdi iptal ederseniz henüz çıkarılmamış dosyalar KAYBOLUR.\n\nYine de iptal edilsin mi?",
-                    Text, MessageBoxButtons.YesNo, MessageBoxIcon.Stop, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return false;
+            if (engine.Destroyed && !Dialog.Confirm(this, Lang.T("Kalan dosyalar kaybolur", "Remaining files will be lost"),
+                    Lang.T("Arşivin bir kısmı silindi. Şimdi iptal ederseniz henüz çıkarılmamış dosyalar kurtarılamaz.",
+                        "Part of the archive has been deleted. If you cancel now, files not yet extracted can't be recovered."),
+                    Lang.T("Yine de iptal et", "Cancel anyway"), Lang.T("Devam etsin", "Keep going"))) return false;
             if (engine == null) return false; // Soru açıkken iş bitmiş olabilir
             engine.Cancel = true;
+            cancelButton.Enabled = false;
+            cancelButton.Text = Lang.T("Durduruluyor…", "Stopping…");
             return true;
         }
 
         void Finish(Engine work, Exception error)
         {
             engine = null;
-            SetBusy(false);
-            startButton.Enabled = error != null && !work.Destroyed && File.Exists(archiveBox.Text);
+            timer.Stop();
+            bool cancelled = error is OperationCanceledException;
+            if (closeWhenStopped && (error == null || cancelled)) { Close(); return; }
+            closeWhenStopped = false; // Hata varsa pencere kapanmaz, kullanıcı görsün
+            bool folder = error == null || work.Destroyed, retry = !folder && File.Exists(archive);
             if (error == null)
             {
-                bar.Value = bar.Maximum;
-                status.Text = "Bitti. " + Engine.Size(work.UnpackedSize) + " çıkarıldı, arşiv silindi.";
-                detail.Text = work.Destination;
-                if (!closeWhenStopped)
-                {
-                    if (work.Warnings.Count > 0)
-                        MessageBox.Show(this, "Bitti, ancak " + work.Warnings.Count + " not var. Ayrıntılar klasördeki RarEritici-notlar.txt dosyasında.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    try { Process.Start("explorer.exe", "\"" + work.Destination + "\""); } catch (Exception) { }
-                }
+                resultIcon.Set(Glyph.Check, Theme.Success);
+                resultTitle.Text = Lang.T("Bitti", "Done");
+                resultText.Text = Engine.Size(work.UnpackedSize) + Lang.T(" çıkarıldı, arşiv silindi.", " extracted, archive deleted.") +
+                    (work.Warnings.Count > 0 ? "\n\n" + work.Warnings.Count +
+                        Lang.T(" not var. Ayrıntılar klasörde: ", " note(s). Details in the folder: ") + Engine.NotesFile : "");
             }
             else
             {
-                bool cancelled = error is OperationCanceledException;
-                bar.Value = 0;
-                status.Text = cancelled ? "İptal edildi." : "Tamamlanamadı.";
-                detail.Text = work.Destroyed
-                    ? "Arşivin bir kısmı silinmişti. Çıkarılan dosyalar: " + work.Destination
-                    : "Arşive dokunulmadı.";
-                if (!cancelled)
-                    MessageBox.Show(this, error.Message + (work.Destroyed ? "\n\n" + detail.Text : ""), Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                resultIcon.Set(cancelled ? Glyph.Cross : Glyph.Warning, cancelled && !work.Destroyed ? Theme.Muted : Theme.Danger);
+                resultTitle.Text = cancelled ? Lang.T("İptal edildi", "Cancelled") : Lang.T("Tamamlanamadı", "Couldn't finish");
+                string state = work.Destroyed
+                    ? Lang.T("Arşivin bir kısmı silinmişti. Çıkarılan dosyalar aşağıdaki klasörde.", "Part of the archive was already deleted. The extracted files are in the folder below.")
+                    : Lang.T("Arşive dokunulmadı.", "The archive was not touched.");
+                resultText.Text = cancelled ? state : error.Message.Contains(state) ? error.Message : error.Message + "\n\n" + state;
             }
-            if (closeWhenStopped) Close();
+            resultPath.Text = folder ? work.Destination : "";
+            int textHeight = TextRenderer.MeasureText(resultText.Text, resultText.Font, resultText.Size, resultText.Flags | TextFormatFlags.NoPadding).Height;
+            resultPath.Top = resultText.Top + Math.Min(textHeight, resultText.Height) + Theme.S(8);
+            tips.SetToolTip(resultPath, resultPath.Text);
+            tips.SetToolTip(resultText, error == null ? "" : resultText.Text);
+            openButton.Visible = folder;
+            retryButton.Visible = retry;
+            newButton.Left = Theme.S(folder || retry ? W / 2 - 156 : (W - 150) / 2);
+            Show(resultView);
+            (folder ? openButton : retry ? retryButton : newButton).Focus();
+            if (error == null) OpenFolder(work.Destination);
         }
 
-        string AskPassword(bool wrong) => (string)Invoke((Func<string>)(() =>
+        static void OpenFolder(string path)
         {
-            using (var f = new Form { Text = "Parola", FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent })
-            {
-                f.SuspendLayout();
-                f.AutoScaleDimensions = new SizeF(96, 96);
-                f.AutoScaleMode = AutoScaleMode.Dpi;
-                f.Font = Font;
-                f.ClientSize = new Size(380, 130);
-                var label = new Label { Text = wrong ? "Parola yanlış, yeniden deneyin:" : "Arşiv parolalı. Parolayı girin:", Location = new Point(16, 14), AutoSize = true };
-                var box = new TextBox { UseSystemPasswordChar = true, Location = new Point(16, 42), Width = 348 };
-                var ok = new Button { Text = "Tamam", DialogResult = DialogResult.OK, Location = new Point(188, 84), Size = new Size(84, 32) };
-                var no = new Button { Text = "Vazgeç", DialogResult = DialogResult.Cancel, Location = new Point(280, 84), Size = new Size(84, 32) };
-                f.Controls.AddRange(new Control[] { label, box, ok, no });
-                f.AcceptButton = ok;
-                f.CancelButton = no;
-                f.ResumeLayout(true);
-                return f.ShowDialog(this) == DialogResult.OK && box.Text != "" ? box.Text : null;
-            }
-        }));
+            try { Process.Start("explorer.exe", "\"" + path + "\""); } catch (Exception) { }
+        }
+
+        string AskPassword(bool wrong) => (string)Invoke((Func<string>)(() => Dialog.Password(this, wrong)));
     }
 }

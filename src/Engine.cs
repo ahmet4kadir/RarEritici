@@ -88,6 +88,11 @@ namespace RarEritici
             callback = OnCallback;
         }
 
+
+        public static string NotesFile => Lang.T("RarEritici-notlar.txt", "RarEritici-notes.txt");
+
+        static string Intact => Lang.T("Arşive dokunulmadı.", "The archive was not touched.");
+
         public static string FirstVolume(string path)
         {
             var m = Regex.Match(path, @"^(.*\.part)(\d+)(\.[^.\\]+)$", RegexOptions.IgnoreCase);
@@ -103,13 +108,13 @@ namespace RarEritici
         }
 
         static string MustExist(string first) =>
-            File.Exists(first) ? first : throw new RarException("İlk parça bulunamadı: " + Path.GetFileName(first));
+            File.Exists(first) ? first : throw new RarException(Lang.T("İlk parça bulunamadı: ", "First part not found: ") + Path.GetFileName(first));
 
         /// <summary>Arşivin yanında, henüz var olmayan bir klasör önerir.</summary>
         public static string SuggestDestination(string archivePath)
         {
             string name = Regex.Replace(Path.GetFileNameWithoutExtension(archivePath), @"\.(part\d+|zip)$", "", RegexOptions.IgnoreCase).TrimEnd('.', ' ');
-            return UniqueFolder(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(archivePath)), name == "" ? "arsiv" : name));
+            return UniqueFolder(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(archivePath)), name == "" ? Lang.T("arsiv", "archive") : name));
         }
 
         static string UniqueFolder(string path)
@@ -132,7 +137,7 @@ namespace RarEritici
                 Pass(true);
                 for (int i = sameDisk ? volumeIndex : 0; i < volumes.Count; i++) DeleteVolume(i);
                 if (Warnings.Count > 0)
-                    BestEffort(() => File.WriteAllLines(Native.Long(Path.Combine(Destination, "RarEritici-notlar.txt")), Warnings, Encoding.UTF8));
+                    BestEffort(() => File.WriteAllLines(Native.Long(Path.Combine(Destination, NotesFile)), Warnings, Encoding.UTF8));
                 Stage = Stage.Done;
             }
             finally { password = null; }
@@ -142,10 +147,10 @@ namespace RarEritici
 
         void Verify()
         {
-            if (!File.Exists(archive)) throw new RarException("Arşiv bulunamadı: " + archive);
+            if (!File.Exists(archive)) throw new RarException(Lang.T("Arşiv bulunamadı: ", "Archive not found: ") + archive);
             string parent = Destination;
             while (!Directory.Exists(parent))
-                parent = Path.GetDirectoryName(parent) ?? throw new RarException("Hedef disk bulunamadı.");
+                parent = Path.GetDirectoryName(parent) ?? throw new RarException(Lang.T("Hedef disk bulunamadı.", "Destination drive not found."));
             var source = Native.Volume(archive);
             var target = Native.Volume(parent);
             sameDisk = source.Serial == target.Serial;
@@ -166,14 +171,14 @@ namespace RarEritici
             }
 
             if (target.FileSystem.Equals("FAT32", StringComparison.OrdinalIgnoreCase) && largest > uint.MaxValue)
-                throw new RarException("Hedef disk FAT32; 4 GB'tan büyük dosya yazılamaz. Arşive dokunulmadı.");
+                throw new RarException(Lang.T("Hedef disk FAT32; 4 GB'tan büyük dosya yazılamaz. ", "The destination drive is FAT32 and can't hold files larger than 4 GB. ") + Intact);
 
             // NTFS sıkıştırmalı arşiv diskte boyutundan az yer kaplar; aradaki fark geri kazanılamaz.
             long notReclaimable = sameDisk ? volumes.Sum(v => Math.Max(0, v.Length - Native.AllocatedSize(v.Path))) : 0;
             RequiredSpace = peak + notReclaimable + Margin;
             long free = FreeSpace(parent);
             if (free < RequiredSpace)
-                throw new RarException("Yeterli boş alan yok. Gereken: " + Size(RequiredSpace) + ", boş: " + Size(free) + ".\nArşive dokunulmadı.");
+                throw new RarException(Lang.T("Yeterli boş alan yok. Gereken: ", "Not enough free space. Needed: ") + Size(RequiredSpace) + Lang.T(", boş: ", ", free: ") + Size(free) + ".\n" + Intact);
         }
 
         /// <summary>Silme başladıktan sonra hata çıkarabilecek her şeyi önceden dener.</summary>
@@ -188,9 +193,9 @@ namespace RarEritici
                 {
                     var info = Native.Info(h);
                     if (info.LinkCount > 1)
-                        throw new RarException(name + " dosyasının başka bir sabit bağlantısı var; silinirse o da bozulur. Arşive dokunulmadı.");
+                        throw new RarException(name + Lang.T(" dosyasının başka bir sabit bağlantısı var; silinirse o da bozulur. ", " has another hard link, which would be damaged too. ") + Intact);
                     if ((((long)info.SizeHigh << 32) | info.SizeLow) != v.Length)
-                        throw new RarException(name + " doğrulamadan sonra değişti. Arşive dokunulmadı.");
+                        throw new RarException(name + Lang.T(" doğrulamadan sonra değişti. ", " changed after it was checked. ") + Intact);
                 }
             }
             zone = Native.ReadZone(archive);
@@ -228,7 +233,7 @@ namespace RarEritici
                         entryBytes = 0;
                         if (!extract) VerifyEntry(rar, e, planner, known);
                         else if (i < plans.Count) ExtractEntry(rar, e, plans[i]);
-                        else throw new RarException("Arşiv doğrulamadan sonra değişti.");
+                        else throw new RarException(Lang.T("Arşiv doğrulamadan sonra değişti.", "The archive changed after it was checked."));
                     }
                 }
             }
@@ -238,7 +243,7 @@ namespace RarEritici
                 {
                     BestEffort(output.Dispose);
                     output = null;
-                    BestEffort(() => File.Move(currentPath, currentPath + ".eksik")); // Yarım dosya sağlam sanılmasın
+                    BestEffort(() => File.Move(currentPath, currentPath + Lang.T(".eksik", ".incomplete"))); // Yarım dosya sağlam sanılmasın
                 }
                 hole?.Dispose();
                 hole = null;
@@ -267,7 +272,7 @@ namespace RarEritici
         }
 
         static RarException NotFirstVolume() =>
-            new RarException("Bu, arşivin ilk parçası değil. İlk parçayı seçin.\nArşive dokunulmadı.");
+            new RarException(Lang.T("Bu, arşivin ilk parçası değil. İlk parçayı seçin.\n", "This is not the first part of the archive. Choose the first part.\n") + Intact);
 
         void VerifyEntry(IArchiveReader rar, RarEntry e, PathPlanner planner, Dictionary<string, Known> known)
         {
@@ -278,7 +283,7 @@ namespace RarEritici
             if (e.RedirType >= 1 && e.RedirType <= 3)
             {
                 // Bağlantılar hedef klasörün dışını gösterebilir; oluşturulmaz, nota yazılır.
-                Warnings.Add("Sembolik bağlantı oluşturulmadı: " + e.Name + " -> " + e.RedirName);
+                Warnings.Add(Lang.T("Sembolik bağlantı oluşturulmadı: ", "Symbolic link not created: ") + e.Name + " -> " + e.RedirName);
                 return;
             }
             plan.Relative = planner.Add(e.Name, e.IsDirectory);
@@ -288,14 +293,14 @@ namespace RarEritici
             if (e.RedirType == 4 || e.RedirType == 5) // Sabit bağlantı / aynı dosyaya başvuru
             {
                 if (!known.TryGetValue(e.RedirName.Replace('/', '\\'), out var src))
-                    throw new RarException("\"" + e.Name + "\" dosyasının kaynağı arşivde yok: " + e.RedirName + "\nArşive dokunulmadı.");
+                    throw new RarException("\"" + e.Name + Lang.T("\" dosyasının kaynağı arşivde yok: ", "\" refers to a file that is not in the archive: ") + e.RedirName + "\n" + Intact);
                 plan.CopyFrom = src.Relative;
                 size = src.Size;
                 used += size;
                 peak = Math.Max(peak, used);
             }
             else if (e.SizeKnown && entryBytes != e.Size)
-                throw new RarException("\"" + e.Name + "\" beklenen boyutta değil. Arşive dokunulmadı.");
+                throw new RarException("\"" + e.Name + Lang.T("\" beklenen boyutta değil. ", "\" does not have the expected size. ") + Intact);
             UnpackedSize += size;
             largest = Math.Max(largest, size);
             known[e.Name.Replace('/', '\\')] = new Known { Relative = plan.Relative, Size = size };
@@ -322,7 +327,7 @@ namespace RarEritici
                         Retry(() => File.Copy(src, currentPath, true));
                     Written += new FileInfo(currentPath).Length;
                 }
-                catch (FileNotFoundException) { Warnings.Add("Kopya oluşturulamadı, kaynak dosya artık yok: " + e.Name); }
+                catch (FileNotFoundException) { Warnings.Add(Lang.T("Kopya oluşturulamadı, kaynak dosya artık yok: ", "Copy not created, the source file no longer exists: ") + e.Name); }
                 Check(rar.Process(), e);
                 return;
             }
@@ -356,8 +361,8 @@ namespace RarEritici
             if (code == UnRar.MissingPassword) throw new OperationCanceledException();
             // Eski biçim yanlış parolayı ayırt edemez, sağlama hatası verir.
             if (code == UnRar.BadData && password != null && (e == null || (e.Encrypted && e.UnpVer < 50))) code = UnRar.BadPassword;
-            throw new RarException(UnRar.Describe(code) + (e != null ? "\nDosya: " + e.Name : "") +
-                                   (extracting ? "" : "\nArşive dokunulmadı."), code);
+            throw new RarException(UnRar.Describe(code) + (e != null ? Lang.T("\nDosya: ", "\nFile: ") + e.Name : "") +
+                                   (extracting ? "" : "\n" + Intact), code);
         }
 
         // ------------------------------------------------------------------ UnRAR geri çağrısı
@@ -387,7 +392,7 @@ namespace RarEritici
                     case UnRar.MsgPassword:
                         if (Password() == null) return -1;
                         var chars = (password + "\0").ToCharArray();
-                        if (chars.Length > p2.ToInt64()) throw new RarException("Parola çok uzun.");
+                        if (chars.Length > p2.ToInt64()) throw new RarException(Lang.T("Parola çok uzun.", "The password is too long."));
                         Marshal.Copy(chars, 0, p1, chars.Length);
                         return 1;
                     case UnRar.MsgLargeDict:
@@ -448,7 +453,7 @@ namespace RarEritici
             else
             {
                 if (volumeIndex + 1 >= volumes.Count || !path.Equals(volumes[volumeIndex + 1].Path, StringComparison.OrdinalIgnoreCase))
-                    throw new RarException("Arşiv parçaları doğrulamadan sonra değişti.");
+                    throw new RarException(Lang.T("Arşiv parçaları doğrulamadan sonra değişti.", "The archive parts changed after they were checked."));
                 if (sameDisk)
                 {
                     output?.Flush(true);
@@ -479,7 +484,7 @@ namespace RarEritici
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
-                Warnings.Add("İçeriği çıkarıldı ama silinemedi, elle silebilirsiniz: " + volumes[index].Path);
+                Warnings.Add(Lang.T("İçeriği çıkarıldı ama silinemedi, elle silebilirsiniz: ", "Extracted but could not be deleted; you can delete it yourself: ") + volumes[index].Path);
             }
         }
 
@@ -487,7 +492,7 @@ namespace RarEritici
 
         void Write(byte[] data, int offset, int count)
         {
-            if (output == null) throw new RarException("Beklenmeyen veri: " + CurrentFile);
+            if (output == null) throw new RarException(Lang.T("Beklenmeyen veri: ", "Unexpected data: ") + CurrentFile);
             long start = output.Position;
             Retry(() =>
             {
@@ -509,7 +514,9 @@ namespace RarEritici
                 try { action(); WaitReason = null; return; }
                 catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException) && !(ex is FileNotFoundException))
                 {
-                    WaitReason = ex.Message;
+                    int code = ex.HResult & 0xFFFF;
+                    bool full = ex is IOException && (code == 112 || code == 39); // ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL
+                    WaitReason = full ? Lang.T("Disk dolu", "The disk is full") : ex.Message;
                     for (int waited = 0; waited < RetryDelay; waited += 100)
                     {
                         if (Cancel) { WaitReason = null; throw new OperationCanceledException(); }
@@ -531,7 +538,7 @@ namespace RarEritici
             double v = Math.Max(0, bytes);
             int u = 0;
             while (v >= 1024 && u < units.Length - 1) { v /= 1024; u++; }
-            return v.ToString(u == 0 ? "0" : "0.0") + " " + units[u];
+            return v.ToString(u == 0 ? "0" : "0.0", Lang.Culture) + " " + units[u];
         }
     }
 }

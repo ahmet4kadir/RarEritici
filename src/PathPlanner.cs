@@ -23,7 +23,7 @@ namespace RarEritici
             if (parts.Count == 0)
             {
                 if (directory) return "";
-                parts.Add("adsiz");
+                parts.Add(Lang.T("adsiz", "unnamed"));
             }
             string parent = "";
             for (int i = 0; i < parts.Count - (directory ? 0 : 1); i++)

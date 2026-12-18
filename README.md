@@ -7,6 +7,9 @@ RAR ya da ZIP arşivini açarken arşivin kendisini de siler. Böylece **arşiv 
 Örnek: 50 GB'lık bir arşivden 50 GB dosya çıkacaksa normalde 50 GB boş alan ister. RarEritici'ye birkaç yüz MB yeter.
 Sıkıştırma oranı yüksekse aradaki fark kadar yer gerekir (50 GB arşivden 70 GB çıkıyorsa yaklaşık 20 GB).
 
+Arayüz Türkçe ve İngilizcedir. İlk açılışta Windows'un görüntü dili kullanılır (Türkçe değilse İngilizce); dili pencereden
+değiştirebilirsiniz, seçiminiz hatırlanır.
+
 ## Kullanım
 
 1. `RarEritici.exe`'yi açın, `.rar` ya da `.zip` dosyasını pencereye sürükleyin. Çok parçalı arşivde herhangi bir parça olur.
@@ -30,7 +33,7 @@ Gereksinim: 64 bit Windows 10/11. `UnRAR64.dll`, `RarEritici.exe` ile aynı klas
   Yerine konamayacak tek kopyalar için kullanmayın.
 - Disk çıkarma sırasında dolarsa program durup bekler; yer açılınca kendiliğinden sürer.
 - Sembolik bağlantılar, NTFS izinleri, alternatif veri akışları ve arşiv yorumu çıkarılmaz. Atlanan bağlantılar çıkan
-  klasördeki `RarEritici-notlar.txt` dosyasına yazılır.
+  klasördeki `RarEritici-notlar.txt` (İngilizce arayüzde `RarEritici-notes.txt`) dosyasına yazılır.
 - Arşiv OneDrive klasöründeyse OneDrive işlem sırasında dosyayı eşitlemeye çalışabilir. Büyük arşivleri OneDrive dışında açın.
 
 ## Nasıl çalışıyor?
