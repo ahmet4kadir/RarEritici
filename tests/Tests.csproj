@@ -7,7 +7,7 @@
     <ApplicationManifest>..\src\app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\src\Engine.cs;..\src\Native.cs;..\src\PathPlanner.cs;..\src\UnRar.cs;..\src\ZipReader.cs;..\src\ZipCrypto.cs;..\src\Inflate64.cs;..\src\Lang.cs" />
+    <Compile Include="..\src\Engine.cs;..\src\Native.cs;..\src\PathPlanner.cs;..\src\UnRar.cs;..\src\ZipReader.cs;..\src\ZipCrypto.cs;..\src\Inflate64.cs;..\src\Lang.cs;..\src\Pace.cs" />
     <Reference Include="System.IO.Compression" />
     <None Include="..\lib\UnRAR64.dll" Link="UnRAR64.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

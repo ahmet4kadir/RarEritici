@@ -40,6 +40,9 @@ namespace RarEritici
         readonly TextLabel currentFile = new TextLabel(Theme.Small, Theme.Muted) { Flags = PathText };
         readonly TextLabel leftCaption = new TextLabel(Theme.Small, Theme.Muted), leftValue = new TextLabel(Theme.Strong, Theme.Text);
         readonly TextLabel rightCaption = new TextLabel(Theme.Small, Theme.Muted), rightValue = new TextLabel(Theme.Strong, Theme.Text);
+        readonly TextLabel speedCaption = new TextLabel(Theme.Small, Theme.Muted), speedValue = new TextLabel(Theme.Strong, Theme.Text);
+        readonly TextLabel timeCaption = new TextLabel(Theme.Small, Theme.Muted), timeValue = new TextLabel(Theme.Strong, Theme.Text);
+        readonly Card speedCard, timeCard;
         readonly Card waitCard = new Card { Line = Theme.Warning, Visible = false };
         readonly TextLabel waitReason = new TextLabel(Theme.Small, Theme.Muted);
         readonly FlatButton cancelButton = new FlatButton("", ButtonKind.Secondary);
@@ -59,6 +62,10 @@ namespace RarEritici
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 50 };
         readonly List<Action> texts = new List<Action>();
         string archive;
+        readonly Pace speed = new Pace(), progress = new Pace(); // Hız okunan/yazılan veriden, süre arşivdeki konumdan
+        readonly Stopwatch clock = new Stopwatch();
+        double nextSample, nextText;
+        Stage pacedStage;
         Engine engine;
         bool closeWhenStopped;
 
@@ -118,16 +125,19 @@ namespace RarEritici
             Put(workView, bar, Pad, 156, Inner, 12);
             Put(workView, currentFile, Pad, 176, Inner, 22);
             const int half = (Inner - 14) / 2;
-            void Stat(int x, TextLabel caption, TextLabel value)
+            Card Stat(int x, int y, TextLabel caption, TextLabel value)
             {
                 var c = new Card();
-                Put(workView, c, x, 214, half, 70);
+                Put(workView, c, x, y, half, 70);
                 Put(c, caption, 16, 12, half - 32, 20);
                 Put(c, value, 16, 34, half - 32, 24);
+                return c;
             }
-            Stat(Pad, leftCaption, leftValue);
-            Stat(Pad + half + 14, rightCaption, rightValue);
-            Put(workView, waitCard, Pad, 298, Inner, 72);
+            Stat(Pad, 214, leftCaption, leftValue);
+            Stat(Pad + half + 14, 214, rightCaption, rightValue);
+            speedCard = Stat(Pad, 298, speedCaption, speedValue);
+            timeCard = Stat(Pad + half + 14, 298, timeCaption, timeValue);
+            Put(workView, waitCard, Pad, 298, Inner, 70); // Beklerken hız ve süre kutularının yerini alır
             Put(waitCard, Say(new TextLabel(Theme.Strong, Theme.Warning), "Yazılamıyor, bekleniyor. Sorunu giderince kendiliğinden sürer.",
                 "Can't write, waiting. It resumes once the problem is fixed."), 16, 12, Inner - 32, 24);
             Put(waitCard, waitReason, 16, 38, Inner - 32, 22);
@@ -147,6 +157,7 @@ namespace RarEritici
             Say(targetButton, "Konum seç…", "Browse…");
             Say(startButton, "Aç ve arşivi sil", "Extract and delete archive");
             Say(rightCaption, "Arşivden silinen", "Deleted from archive");
+            Say(speedCaption, "Hız", "Speed");
             Say(openButton, "Klasörü aç", "Open folder");
             Say(retryButton, "Yeniden dene", "Try again");
             Say(newButton, "Başka arşiv aç", "Open another");
@@ -287,6 +298,8 @@ namespace RarEritici
             cancelButton.Enabled = true;
             cancelButton.Text = Lang.T("İptal", "Cancel");
             bar.Advance(0, Theme.Accent);
+            pacedStage = Stage.Idle;
+            clock.Restart();
             ShowProgress();
             Show(workView);
             timer.Start();
@@ -320,6 +333,33 @@ namespace RarEritici
             rightValue.Text = Engine.Size(e.Freed) + " / " + Engine.Size(e.Total);
             if (wait != null) waitReason.Text = wait;
             waitCard.Visible = wait != null;
+            speedCard.Visible = timeCard.Visible = wait == null;
+            ShowPace(e, extracting, wait != null);
+        }
+
+        void ShowPace(Engine e, bool extracting, bool waiting)
+        {
+            double now = clock.Elapsed.TotalSeconds;
+            var stage = extracting ? Stage.Extracting : Stage.Verifying;
+            if (waiting || stage != pacedStage)
+            {
+                pacedStage = stage;
+                speed.Reset();
+                progress.Reset();
+                nextSample = nextText = 0;
+                timeCaption.Text = extracting ? Lang.T("Tahmini kalan süre", "Estimated time left") : Lang.T("Doğrulama için tahmini süre", "Estimated time to verify");
+                speedValue.Text = timeValue.Text = Lang.T("Hesaplanıyor…", "Calculating…");
+                if (waiting) return;
+            }
+            if (now < nextSample) return;
+            nextSample = now + 0.25;
+            speed.Add(now, extracting ? e.Written : e.Processed);
+            progress.Add(now, e.Processed);
+            if (now < nextText || speed.Rate == null) return;
+            nextText = now + 1; // Saniyede bir yenilenir, okunabilsin
+            speedValue.Text = Engine.Size((long)speed.Rate.Value) + Lang.T("/sn", "/s");
+            double? left = progress.SecondsTo(e.Total);
+            timeValue.Text = left == null ? Lang.T("Hesaplanıyor…", "Calculating…") : Pace.Describe(left.Value);
         }
 
         bool TryCancel()

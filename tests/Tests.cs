@@ -197,6 +197,29 @@ namespace RarEritici
                     }
                     finally { Lang.Use(false); }
                 });
+                Test("Hız ve kalan süre", () =>
+                {
+                    var p = new Pace();
+                    p.Add(0, 0);
+                    p.Add(1, 10 * MB);
+                    True(p.Rate == null && p.SecondsTo(100 * MB) == null, "erken tahmin");
+                    for (int i = 2; i <= 20; i++) p.Add(i, i * 10L * MB);
+                    True(Math.Abs(p.Rate.Value - 10 * MB) < 1 && Math.Abs(p.SecondsTo(500L * MB).Value - 30) < 0.01, "sabit hız");
+                    for (int i = 21; i <= 35; i++) p.Add(i, 200L * MB + (i - 20) * 2L * MB);
+                    True(Math.Abs(p.Rate.Value - 2 * MB) < 1, "eski hız unutulmalı");
+                    for (int i = 36; i <= 50; i++) p.Add(i, 230L * MB);
+                    True(p.Rate == 0 && p.SecondsTo(500L * MB) == null, "durunca süre verilmez");
+                    p.Add(51, 0);
+                    True(p.Rate == null, "yeni aşama baştan başlar");
+                    Eq(Pace.Describe(3), "Birkaç saniye");
+                    Eq(Pace.Describe(43), "45 sn");
+                    Eq(Pace.Describe(57), "1 dk");
+                    Eq(Pace.Describe(199), "3 dk 20 sn");
+                    Eq(Pace.Describe(598), "10 dk");
+                    Eq(Pace.Describe(3590), "1 sa");
+                    Eq(Pace.Describe(3900), "1 sa 5 dk");
+                    Eq(Pace.Describe(1e9), "99 saatten fazla");
+                });
                 if (File.Exists(SevenZip)) ZipTests(big, mixed);
                 else Console.WriteLine("ATLANDI  ZIP testleri (SEVENZIP ayarlı değil)");
             }
