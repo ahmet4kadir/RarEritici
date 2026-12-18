@@ -10,6 +10,33 @@ If the archive is well compressed, you need roughly the difference (a 50 GB arch
 The interface is available in English and Turkish. It starts in your Windows display language (English unless that is Turkish);
 you can switch in the window and your choice is remembered.
 
+<table>
+  <tr>
+    <td><img src="docs/en-1-light.png" alt="Start screen with the drop area"></td>
+    <td><img src="docs/en-2-light.png" alt="Ready to extract"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/en-3-light.png" alt="Progress"></td>
+    <td><img src="docs/en-4-light.png" alt="Result"></td>
+  </tr>
+</table>
+
+<details>
+<summary>Dark theme</summary>
+
+<table>
+  <tr>
+    <td><img src="docs/en-1-dark.png" alt="Start screen with the drop area"></td>
+    <td><img src="docs/en-2-dark.png" alt="Ready to extract"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/en-3-dark.png" alt="Progress"></td>
+    <td><img src="docs/en-4-dark.png" alt="Result"></td>
+  </tr>
+</table>
+
+</details>
+
 ## Usage
 
 1. Open `RarEritici.exe` and drag a `.rar` or `.zip` file onto the window. For multi-part archives, any part will do.

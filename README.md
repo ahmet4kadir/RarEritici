@@ -10,6 +10,33 @@ Sıkıştırma oranı yüksekse aradaki fark kadar yer gerekir (50 GB arşivden 
 Arayüz Türkçe ve İngilizcedir. İlk açılışta Windows'un görüntü dili kullanılır (Türkçe değilse İngilizce); dili pencereden
 değiştirebilirsiniz, seçiminiz hatırlanır.
 
+<table>
+  <tr>
+    <td><img src="docs/tr-1-light.png" alt="Açılış: arşivi sürükleyip bırakma alanı"></td>
+    <td><img src="docs/tr-2-light.png" alt="Açmaya hazır ekranı"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/tr-3-light.png" alt="İlerleme ekranı"></td>
+    <td><img src="docs/tr-4-light.png" alt="Sonuç ekranı"></td>
+  </tr>
+</table>
+
+<details>
+<summary>Koyu tema</summary>
+
+<table>
+  <tr>
+    <td><img src="docs/tr-1-dark.png" alt="Açılış: arşivi sürükleyip bırakma alanı"></td>
+    <td><img src="docs/tr-2-dark.png" alt="Açmaya hazır ekranı"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/tr-3-dark.png" alt="İlerleme ekranı"></td>
+    <td><img src="docs/tr-4-dark.png" alt="Sonuç ekranı"></td>
+  </tr>
+</table>
+
+</details>
+
 ## Kullanım
 
 1. `RarEritici.exe`'yi açın, `.rar` ya da `.zip` dosyasını pencereye sürükleyin. Çok parçalı arşivde herhangi bir parça olur.

@@ -362,8 +362,10 @@ namespace RarEritici
                 resultText.Text = cancelled ? state : error.Message.Contains(state) ? error.Message : error.Message + "\n\n" + state;
             }
             resultPath.Text = folder ? work.Destination : "";
-            int textHeight = TextRenderer.MeasureText(resultText.Text, resultText.Font, resultText.Size, resultText.Flags | TextFormatFlags.NoPadding).Height;
-            resultPath.Top = resultText.Top + Math.Min(textHeight, resultText.Height) + Theme.S(8);
+            // Kutu metne göre kısalır; yoksa hemen altındaki klasör yolunu örter
+            var room = new Size(resultText.Width, Theme.S(122));
+            resultText.Height = Math.Min(room.Height, TextRenderer.MeasureText(resultText.Text, resultText.Font, room, resultText.Flags | TextFormatFlags.NoPadding).Height);
+            resultPath.Top = resultText.Bottom + Theme.S(8);
             tips.SetToolTip(resultPath, resultPath.Text);
             tips.SetToolTip(resultText, error == null ? "" : resultText.Text);
             openButton.Visible = folder;
