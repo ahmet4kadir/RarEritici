@@ -12,7 +12,8 @@ namespace RarEritici
     /// Gerçek RAR arşivleriyle uçtan uca testler. Arşivleri üretmek için WinRAR'ın Rar.exe'si gerekir.
     /// ZIP testleri için SEVENZIP ortam değişkeni 7z.exe ya da 7za.exe'yi göstermelidir; yoksa atlanırlar.
     /// BUYUK=1 ise 4 GB sınırını aşan test de çalışır (yaklaşık 11 GB geçici alan).
-    /// Kullanım: Tests.exe [boş çalışma klasörü]   (çıkış kodu = başarısız test sayısı)
+    /// Kullanım: Tests.exe [boş çalışma klasörü] [parça/toplam]   (çıkış kodu = başarısız test sayısı)
+    /// "2/4" testlerin ikinci dörtte birini çalıştırır; dört parça aynı anda çalıştırılabilir.
     /// </summary>
     static class Tests
     {
@@ -20,13 +21,15 @@ namespace RarEritici
         static readonly string SevenZip = Environment.GetEnvironmentVariable("SEVENZIP");
         const int MB = 1 << 20;
         static string root;
-        static int failed;
+        static int failed, seen, part = 1, parts = 1;
 
         static int Main(string[] args)
         {
             Console.OutputEncoding = System.Text.Encoding.UTF8;
             root = Path.Combine(args.Length > 0 ? Path.GetFullPath(args[0]) : Path.GetTempPath(), "RarEriticiTest-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            if (args.Length > 1) { part = int.Parse(args[1].Split('/')[0]); parts = int.Parse(args[1].Split('/')[1]); }
             Directory.CreateDirectory(root);
+            ResumeState.Folder = Path.Combine(root, "kayitlar");
             try
             {
                 string big = Source("buyuk", d => Random(d, "film.bin", 300 * MB, 1));
@@ -220,12 +223,275 @@ namespace RarEritici
                     Eq(Pace.Describe(3900), "1 sa 5 dk");
                     Eq(Pace.Describe(1e9), "99 saatten fazla");
                 });
-                if (File.Exists(SevenZip)) ZipTests(big, mixed);
+                PauseTests(big, mixed);
+                string series = Source("dizi", d => { for (int i = 1; i <= 5; i++) Random(d, "bölüm " + i + ".bin", 30 * MB + i, 40 + i); });
+                ResumeTests(series, mixed);
+                if (File.Exists(SevenZip)) { ZipTests(big, mixed); ZipResumeTests(series, mixed); }
                 else Console.WriteLine("ATLANDI  ZIP testleri (SEVENZIP ayarlı değil)");
             }
             finally { Wipe(root); }
             Console.WriteLine(failed == 0 ? "\nHEPSİ GEÇTİ" : "\n" + failed + " TEST BAŞARISIZ");
             return failed;
+        }
+
+        // ---------------------------------------------------------------- Duraklatma
+
+        static void PauseTests(string big, string mixed)
+        {
+            foreach (var kind in new[] { "-m0", "-m3" })
+                Test("Duraklat: beklerken hiçbir şey değişmez, sonra kaldığı yerden sürer (" + kind + ")", () => PausedStill(big, 100 * MB, kind));
+            Test("Duraklat: çok parçalı arşivde kalan parçalar durur", () => PausedStill(big, 120 * MB, "-m0", "-v50m"));
+            Test("Duraklat: solid, parolalı, çok parçalı arşivde sık sık", () => PausedOften(mixed, "x1", "-m3", "-s", "-v7m", "-hpx1"));
+            Test("Duraklat: doğrulamada", () =>
+            {
+                string a = Pack(big, "-m0"), before = Hash(a);
+                Engine e = null;
+                e = new Engine(a, Out(a)) { AfterChunk = () => { if (e.Stage == Stage.Verifying && e.Processed > 100 * MB && e.Processed < 110 * MB) e.Pause = true; } };
+                int held = WhilePaused(e, () => True(!e.Destroyed && !Directory.Exists(Out(a)) && Hash(a) == before, "doğrulamada arşive dokunuldu"));
+                True(held > 0, "hiç duraklamadı");
+                Same(big, e.Destination);
+            });
+            Test("Duraklat: beklerken arşiv silinemez ve taşınamaz", () =>
+            {
+                string a = Pack(big, "-m0", "-v50m");
+                Engine e = null;
+                e = new Engine(a, Out(a)) { AfterChunk = PauseOnce(() => e, 120 * MB) };
+                WhilePaused(e, () =>
+                {
+                    var left = Directory.GetFiles(Path.GetDirectoryName(a), "*.rar");
+                    True(left.Length >= 4, "parça kalmamış");
+                    foreach (var f in left)
+                    {
+                        Throws<IOException>(() => File.Delete(f));
+                        Throws<IOException>(() => File.Move(f, f + ".x"));
+                    }
+                });
+                Same(big, e.Destination);
+            });
+            Test("Duraklat: beklerken iptal edilebilir", () =>
+            {
+                string a = Pack(big, "-m0");
+                Engine e = null;
+                e = new Engine(a, Out(a)) { AfterChunk = PauseOnce(() => e, 100 * MB) };
+                Throws<OperationCanceledException>(() => WhilePaused(e, () => e.Cancel = true));
+                True(!e.Paused && Directory.GetFiles(e.Destination, "*.eksik").Length == 1, ".eksik yok");
+            });
+            Test("Duraklat: disk doluyken de durur, yeniden denemez", () =>
+            {
+                string a = Pack(big, "-m0");
+                int n = 0;
+                Engine e = null;
+                e = new Engine(a, Out(a)) { RetryDelay = 100 };
+                e.BeforeWrite = () =>
+                {
+                    if (++n != 20) return;
+                    e.Pause = true;
+                    throw new IOException("Disk dolu", unchecked((int)0x80070070));
+                };
+                int held = WhilePaused(e, () => { System.Threading.Thread.Sleep(500); True(n == 20 && e.WaitReason == "Disk dolu", "beklerken yazmayı denedi"); });
+                True(held == 1, "duraklama sayısı: " + held);
+                Same(big, e.Destination);
+            });
+        }
+
+        /// <summary>Çıkarma verilen konumu ilk geçtiğinde duraklatır.</summary>
+        static Action PauseOnce(Func<Engine> engine, long at)
+        {
+            bool done = false;
+            return () =>
+            {
+                var e = engine();
+                if (done || e.Stage != Stage.Extracting || e.Processed < at) return;
+                e.Pause = done = true;
+            };
+        }
+
+        /// <summary>Motoru çalıştırır; her duraklamada denetimi yapıp devam ettirir. Duraklama sayısını döndürür.</summary>
+        static int WhilePaused(Engine e, Action check)
+        {
+            int held = 0;
+            var run = System.Threading.Tasks.Task.Run((Action)e.Run);
+            try
+            {
+                while (!run.IsCompleted)
+                {
+                    if (e.Pause && e.Paused) { held++; check(); e.Pause = false; }
+                    System.Threading.Thread.Sleep(5);
+                }
+            }
+            catch { e.Cancel = true; try { run.Wait(); } catch (AggregateException) { } throw; }
+            run.GetAwaiter().GetResult();
+            return held;
+        }
+
+        static void PausedStill(string source, long at, params string[] options)
+        {
+            string a = Pack(source, options), dir = Path.GetDirectoryName(a);
+            Engine e = null;
+            e = new Engine(a, Out(a)) { AfterChunk = PauseOnce(() => e, at) };
+            // Bütün dosyaların boyutu, diskteki yeri ve içeriği (hem arşiv hem çıkanlar)
+            string State() => e.Processed + " " + e.Written + " " + e.Freed + "\n" + string.Join("\n", Directory.GetFiles(dir, "*", SearchOption.AllDirectories)
+                .OrderBy(f => f).Select(f => f + " " + new FileInfo(f).Length + " " + Native.AllocatedSize(f) + " " + SharedHash(f)));
+            string first = null;
+            int held = WhilePaused(e, () =>
+            {
+                True(e.Destroyed && e.Written > 0, "çıkarma başlamamış");
+                first = State();
+                System.Threading.Thread.Sleep(1500);
+                string second = State();
+                True(first == second, "beklerken değişti:\n" + first + "\n---\n" + second);
+            });
+            True(held == 1, "duraklama sayısı: " + held);
+            Same(source, e.Destination);
+            True(Directory.GetFiles(dir).Length == 0, "arşiv silinmedi");
+        }
+
+        static void PausedOften(string source, string password, params string[] options)
+        {
+            string a = Pack(source, options);
+            int n = 0;
+            Engine e = null;
+            e = new Engine(a, Out(a)) { AskPassword = wrong => wrong ? null : password, AfterChunk = () => { if (++n % 25 == 0) e.Pause = true; } };
+            int held = WhilePaused(e, () => { });
+            True(held >= 10, "az duraklama: " + held);
+            Same(source, e.Destination);
+            True(Directory.GetFiles(Path.GetDirectoryName(a)).Length == 0, "arşiv silinmedi");
+        }
+
+        // ---------------------------------------------------------------- Bitir ve kapat, sonra sürdür
+
+        static void ResumeTests(string series, string mixed)
+        {
+            foreach (var o in new[] { "-m0", "-m3", "-qo+", "-rr5", "-v20m", "-v31m", "-pgizli" })
+                Test("Bitir ve kapat: her dosyada bırakılıp sürdürülür (" + o + ")", () => Relay(series, 4, "gizli", false, 0, o, "-s-"));
+            Test("Bitir ve kapat: karışık içerik, aynı dosya başvuruları", () => Relay(mixed, 3, null, false, 3 * MB, "-m3", "-s-", "-oi"));
+            Test("Bitir ve kapat: karışık içerik, çok parçalı", () => Relay(mixed, 3, null, false, 3 * MB, "-m3", "-s-", "-v7m"));
+            Test("Bitir ve kapat: hedef başka diskte", () => Relay(series, 4, null, true, 0, "-m0", "-s-"));
+            Test("Bitir ve kapat: hedef başka diskte, çok parçalı", () => Relay(series, 4, null, true, 0, "-m0", "-s-", "-v20m"));
+            foreach (var o in new[] { "-s", "-hpx" })
+                Test("Bitir ve kapat: sürdürülemeyen arşivde bırakmaz (" + o + ")", () =>
+                {
+                    string a = Pack(series, "-m1", o);
+                    var e = new Engine(a, Out(a)) { AskPassword = _ => "x", StopAfterFile = true };
+                    e.Run();
+                    True(!e.Stopped && e.Stage == Stage.Done, "bıraktı");
+                    Same(series, e.Destination);
+                });
+            Test("Bitir ve kapat: kayıt yazılamazsa açma sürer", () =>
+            {
+                string a = Pack(series, "-m0", "-s-"), good = ResumeState.Folder;
+                File.WriteAllText(ResumeState.Folder = Path.Combine(root, "engel"), "x"); // Klasör yerine dosya
+                try
+                {
+                    var e = new Engine(a, Out(a)) { StopAfterFile = true };
+                    e.Run();
+                    True(!e.Stopped && e.StopProblem != null && e.Stage == Stage.Done, "sorun bildirilmedi ya da durdu");
+                    Same(series, e.Destination);
+                }
+                finally { ResumeState.Folder = good; }
+            });
+            Test("Sürdür: yanlış parola ve iptal dokunmaz, iş yine sürdürülür", () =>
+            {
+                string a = Left(series, "gizli", "-m0", "-s-", "-pgizli");
+                Untouched(a, new Engine(ResumeState.Find(a)) { AskPassword = wrong => wrong ? null : "hatali" });
+                Engine c = null;
+                c = new Engine(ResumeState.Find(a)) { AskPassword = _ => "gizli", AfterChunk = () => c.Cancel = true };
+                Untouched(a, c);
+                var e = new Engine(ResumeState.Latest()) { AskPassword = _ => "gizli" };
+                e.Run();
+                Same(series, e.Destination);
+            });
+            Test("Sürdür: kalan kısım bozulduysa dokunulmaz", () =>
+            {
+                string a = Left(series, null, "-m0", "-s-");
+                var time = File.GetLastWriteTimeUtc(a);
+                using (var f = File.OpenWrite(a)) { f.Position = f.Length - 10 * MB; for (int i = 0; i < 16; i++) f.WriteByte(0x5A); }
+                File.SetLastWriteTimeUtc(a, time);
+                Untouched(a, new Engine(ResumeState.Find(a)));
+            });
+            Test("Sürdür: çıkan klasör yoksa dokunulmaz", () =>
+            {
+                string a = Left(series, null, "-m0", "-s-");
+                Directory.Move(Out(a), Out(a) + "-tasindi");
+                True(ResumeState.Latest() == null, "açılışta önerildi");
+                Untouched(a, new Engine(ResumeState.Find(a)));
+            });
+            Test("Sürdür: aynı adla yeniden gelen arşiv ve bozuk kayıt baştan açılır", () =>
+            {
+                string a = Left(series, null, "-m0", "-s-");
+                True(ResumeState.Find(a) != null, "kayıt bulunamadı");
+                var time = File.GetLastWriteTimeUtc(a);
+                File.SetLastWriteTimeUtc(a, time.AddMinutes(5));
+                True(ResumeState.Find(a) == null, "değişen arşiv kabul edildi");
+                File.SetLastWriteTimeUtc(a, time);
+                string state = Directory.GetFiles(ResumeState.Folder).Single();
+                using (var f = File.OpenWrite(state)) f.SetLength(f.Length / 2);
+                True(ResumeState.Find(a) == null, "yarım kayıt kabul edildi");
+                // Kayıt kaybolsa da RAR'ın kalanı sıradan arşiv gibi açılabilir
+                var e = new Engine(a, Out(a));
+                e.Run();
+                True(Directory.GetFiles(e.Destination).Length == 4, "kalan dosyalar çıkmadı");
+            });
+        }
+
+        static void ZipResumeTests(string series, string mixed)
+        {
+            foreach (var o in new[] { "-mm=Copy", "-mm=Deflate", "-mm=Deflate64" })
+                Test("ZIP: bitir ve kapat, her dosyada (" + o + ")", () => Relay(series, 4, null, false, 0, "zip", o, "-mx1"));
+            foreach (var o in new[] { "AES256", "ZipCrypto" })
+                Test("ZIP: bitir ve kapat, " + o, () => Relay(series, 4, "gizli", false, 0, "zip", "-mm=Copy", "-pgizli", "-mem=" + o));
+            Test("ZIP: bitir ve kapat, .zip.001 parçaları", () => Relay(series, 4, null, false, 0, "zip", "-mm=Copy", "-v20m"));
+            Test("ZIP: bitir ve kapat, .z01 + .zip parçaları", () => Relay(series, 4, null, false, 0, "bol", "-mm=Copy"));
+            Test("ZIP: bitir ve kapat, karışık içerik", () => Relay(mixed, 3, null, false, 3 * MB, "zip", "-mm=Deflate"));
+            Test("ZIP: bitir ve kapat, hedef başka diskte", () => Relay(series, 4, null, true, 0, "zip", "-mm=Copy", "-v20m"));
+        }
+
+        /// <summary>
+        /// İşi her seferinde en az 'step' bayt yazıp bırakır; her tur, program yeniden açılmış gibi kayıttan yeni motorla sürer.
+        /// </summary>
+        static void Relay(string source, int stops, string password, bool otherDisk, long step, params string[] options)
+        {
+            bool split = options[0] == "bol";
+            if (split) options[0] = "zip";
+            string a = Pack(source, options), dir = Path.GetDirectoryName(a);
+            if (split) a = Spanned(a, 20 * MB);
+            long packed = Directory.GetFiles(dir).Sum(f => new FileInfo(f).Length);
+            int stopped = 0;
+            var e = new Engine(a, Out(a));
+            while (true)
+            {
+                var now = e;
+                long start = e.Written;
+                e.OtherDisk = otherDisk;
+                e.AskPassword = wrong => wrong ? null : password;
+                e.AfterChunk = () => { if (now.Stage == Stage.Extracting && now.Written - start >= step) now.StopAfterFile = true; };
+                e.Run();
+                True(e.StopProblem == null, "bırakılamadı: " + e.StopProblem);
+                True(e.RequiredSpace < Engine.Margin + (otherDisk ? e.UnpackedSize : Math.Max(0, e.UnpackedSize - packed) + 32L * MB) + 16 * MB, "gereken alan fazla: " + Engine.Size(e.RequiredSpace));
+                if (!e.Stopped) break;
+                stopped++;
+                True(Directory.GetFiles(e.Destination, "*.eksik", SearchOption.AllDirectories).Length == 0, "yarım dosya kaldı");
+                var left = Directory.GetFiles(dir);
+                var state = ResumeState.Find(left.OrderBy(f => f).Last());
+                True(state != null && ResumeState.Latest() != null, "kayıt bulunamadı");
+                e = new Engine(state);
+            }
+            True(stopped >= stops, "az bırakıldı: " + stopped);
+            Same(source, e.Destination);
+            True(e.Written == e.UnpackedSize, "yazılan " + e.Written + ", beklenen " + e.UnpackedSize);
+            True(otherDisk || e.Freed == packed, "silinen " + e.Freed + ", beklenen " + packed);
+            True(Directory.GetFiles(dir).Length == 0, "arşiv silinmedi");
+            True(Directory.GetFiles(ResumeState.Folder).Length == 0, "kayıt silinmedi");
+        }
+
+        /// <summary>İlk dosyadan sonra bırakılmış bir arşiv hazırlar.</summary>
+        static string Left(string source, string password, params string[] options)
+        {
+            string a = Pack(source, options);
+            var e = new Engine(a, Out(a)) { AskPassword = _ => password, StopAfterFile = true };
+            e.Run();
+            True(e.Stopped && e.Destroyed, "bırakılmadı: " + e.StopProblem);
+            return a;
         }
 
         // ---------------------------------------------------------------- ZIP
@@ -320,6 +586,10 @@ namespace RarEritici
                 string a = Pack(big, "zip", "-mm=Copy");
                 Untouched(a, new Engine(a, Out(a)) { FreeSpace = _ => 100 * MB });
             });
+            foreach (var m in new[] { "Copy", "Deflate", "Deflate64" })
+                Test("ZIP: duraklat, " + m, () => PausedStill(big, 100 * MB, "zip", "-mm=" + m, "-mx1"));
+            Test("ZIP: duraklat, .zip.001 parçaları", () => PausedStill(big, 120 * MB, "zip", "-mm=Copy", "-v50m"));
+            Test("ZIP: AES parolalı ve parçalı arşivde sık sık duraklat", () => PausedOften(mixed, "gizli", "zip", "-pgizli", "-mem=AES256", "-v7m"));
             Test("ZIP olmayan .zip dosyasına dokunulmaz", () =>
             {
                 string a = Path.Combine(NewDir(), "sahte.zip");
@@ -463,10 +733,12 @@ namespace RarEritici
 
         static void Test(string name, Action body)
         {
+            if (seen++ % parts != part - 1) return;
             var sw = Stopwatch.StartNew();
             try { body(); Console.WriteLine("GEÇTİ  {0} ({1:0.0} s)", name, sw.Elapsed.TotalSeconds); }
             catch (Exception ex) { failed++; Console.WriteLine("KALDI  " + name + "\n       " + ex); }
             foreach (var d in Directory.GetDirectories(root, "t-*")) Wipe(d);
+            Wipe(ResumeState.Folder);
         }
 
         static string Source(string name, Action<string> fill)
@@ -520,6 +792,13 @@ namespace RarEritici
         {
             using (var h = SHA256.Create())
             using (var f = File.OpenRead(path)) return BitConverter.ToString(h.ComputeHash(f));
+        }
+
+        /// <summary>Motorun o an açık tuttuğu dosyayı da okuyabilir.</summary>
+        static string SharedHash(string path)
+        {
+            using (var h = SHA256.Create())
+            using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) return BitConverter.ToString(h.ComputeHash(f));
         }
 
         /// <summary>Yalnızca testin kendi oluşturduğu klasörleri siler.</summary>

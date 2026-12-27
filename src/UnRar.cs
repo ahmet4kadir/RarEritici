@@ -10,6 +10,7 @@ namespace RarEritici
         public long Size, MTime, CTime, ATime;
         public bool IsDirectory => (Flags & 0x20) != 0;
         public bool SplitBefore => (Flags & 0x01) != 0;
+        public bool Solid => (Flags & 0x10) != 0;
         public bool Encrypted => (Flags & 0x04) != 0;
         public bool SizeKnown => Size >= 0 && Size < 0x7fffffff00000000;
     }
@@ -109,6 +110,9 @@ namespace RarEritici
         /// EXTRACT modu hedef dosyanın tamamını önceden ayırdığı için iki kat alan isterdi.
         /// </summary>
         public int Process() => RARProcessFileW(handle, 1, IntPtr.Zero, IntPtr.Zero);
+
+        /// <summary>Geçerli kaydı okumadan geçer.</summary>
+        public int Skip() => RARProcessFileW(handle, 0, IntPtr.Zero, IntPtr.Zero);
 
         uint U(int off) => (uint)Marshal.ReadInt32(header, off);
         long L(int off) => Marshal.ReadInt64(header, off);

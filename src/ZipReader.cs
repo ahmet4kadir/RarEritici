@@ -59,6 +59,14 @@ namespace RarEritici
             Parse();
         }
 
+        /// <summary>Yarım bırakılan iş için: biten parçalar silindiğinden boyutlar kayıttan gelir.</summary>
+        public ZipIndex(IEnumerable<Vol> volumes)
+        {
+            Paths = volumes.Select(v => v.Path).ToList();
+            foreach (var v in volumes) { Starts.Add(Length); Length += v.Length; }
+            Parse();
+        }
+
         static List<string> FindVolumes(string first)
         {
             var list = new List<string> { first };
@@ -265,13 +273,15 @@ namespace RarEritici
         FileStream file;
         int volume, next;
 
-        public ZipReader(ZipIndex index, Action<byte[], int, int> onData, Action<string> onVolume, Func<string> getPassword)
+        public ZipReader(ZipIndex index, Action<byte[], int, int> onData, Action<string> onVolume, Func<string> getPassword, int firstVolume = 0, int firstEntry = 0)
         {
+            volume = firstVolume;
+            next = firstEntry;
             this.index = index;
             this.onData = onData;
             this.onVolume = onVolume;
             this.getPassword = getPassword;
-            file = ZipIndex.OpenFile(index.Paths[0]);
+            file = ZipIndex.OpenFile(index.Paths[volume]);
         }
 
         /// <summary>Geçerli parçada nereye kadar okunduğu (bayt).</summary>

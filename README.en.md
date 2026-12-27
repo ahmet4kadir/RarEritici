@@ -59,6 +59,10 @@ Requires 64-bit Windows 10/11. Keep `UnRAR64.dll` in the same folder as `RarErit
 - If extraction is cancelled, crashes or loses power after it has started, files not yet extracted **cannot be recovered**.
   Don't use it on irreplaceable, only copies.
 - If the disk fills up during extraction, the app pauses and continues by itself once space is available.
+- **Pause** stops the work at any time and **Resume** picks up where it left off; the computer may sleep in between.
+- **Finish this file and close** saves the job once the current file is done and closes the app. When you open the app again, it checks
+  the rest and continues with the next file. Available for ZIP and non-solid RAR5; the button is hidden for solid archives, encrypted
+  file names and the old RAR4 format, where the remaining files couldn't be opened later. Don't move the archive or the output folder meanwhile.
 - Symbolic links, NTFS permissions, alternate data streams and archive comments are not extracted. Skipped links are listed in
   `RarEritici-notes.txt` (`RarEritici-notlar.txt` in the Turkish interface) in the output folder.
 - If the archive is in a OneDrive folder, OneDrive may try to sync it during the job. Extract large archives outside OneDrive.
@@ -76,6 +80,9 @@ RAR files are read with RARLAB's official `UnRAR64.dll`. Its own extract mode is
 output file up front; the app receives the data in memory and writes it itself. ZIP files are read by the app's own code: the file
 list at the end is loaded into memory first, then the archive is read once from start to finish.
 
+When a job is stopped halfway, its position is saved in `%LocalAppData%\RarEritici` (never the password). For RAR, a small record that
+skips the deleted part is also written at the start of the archive, so WinRAR can open the remaining files too (7-Zip can't).
+
 ## Build and test
 
 With the .NET SDK (8 or later):
@@ -85,6 +92,8 @@ dotnet build src/RarEritici.csproj -c Release
 dotnet build tests/Tests.csproj -c Release
 tests\bin\Release\net48\Tests.exe
 ```
+
+To finish sooner, split the tests into parts and run them at the same time: `Tests.exe %TEMP% 1/4`, `Tests.exe %TEMP% 2/4`, …
 
 The tests create real archives, so WinRAR must be installed and about 1 GB of temporary space is needed. For the ZIP tests, set the
 `SEVENZIP` environment variable to the path of `7z.exe` or `7za.exe`; otherwise they are skipped. Setting `BUYUK=1` also runs the

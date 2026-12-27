@@ -59,6 +59,10 @@ Gereksinim: 64 bit Windows 10/11. `UnRAR64.dll`, `RarEritici.exe` ile aynı klas
 - Çıkarma başladıktan sonra iptal, çökme ya da elektrik kesintisi olursa henüz çıkarılmamış dosyalar **kurtarılamaz**.
   Yerine konamayacak tek kopyalar için kullanmayın.
 - Disk çıkarma sırasında dolarsa program durup bekler; yer açılınca kendiliğinden sürer.
+- **Duraklat** ile işlemi istediğiniz an durdurup kaldığı yerden sürdürebilirsiniz; bu sırada bilgisayar uyku moduna geçebilir.
+- **Bu dosyayı bitir ve kapat**, eldeki dosya bitince işi kaydedip programı kapatır. Programı yeniden açınca kalanı doğrulayıp
+  sıradaki dosyadan sürer. ZIP'te ve solid olmayan RAR5'te vardır; solid, dosya adları şifreli ya da eski biçim (RAR4) arşivlerde
+  sonraki dosyalar bırakılıp açılamayacağı için düğme görünmez. Arşivi ve çıkan klasörü bu arada taşımayın.
 - Sembolik bağlantılar, NTFS izinleri, alternatif veri akışları ve arşiv yorumu çıkarılmaz. Atlanan bağlantılar çıkan
   klasördeki `RarEritici-notlar.txt` (İngilizce arayüzde `RarEritici-notes.txt`) dosyasına yazılır.
 - Arşiv OneDrive klasöründeyse OneDrive işlem sırasında dosyayı eşitlemeye çalışabilir. Büyük arşivleri OneDrive dışında açın.
@@ -76,6 +80,9 @@ Açma işini RAR'da RARLAB'ın resmi `UnRAR64.dll` kütüphanesi yapar. Kütüph
 baştan ayırdığı için kullanılmaz; veri bellekten alınıp program tarafından yazılır.
 ZIP'i program kendisi okur: sondaki dosya listesi önce belleğe alınır, sonra arşiv baştan sona tek yönde açılır.
 
+İş yarıda bırakılınca nerede kalındığı `%LocalAppData%\RarEritici` klasörüne yazılır (parola yazılmaz). RAR'da ayrıca arşivin başına,
+silinmiş kısmı atlatan küçük bir kayıt konur; böylece kalan dosyalar WinRAR ile de açılabilir (7-Zip açamaz).
+
 ## Derleme ve test
 
 .NET SDK (8 veya üstü) ile:
@@ -85,6 +92,8 @@ dotnet build src/RarEritici.csproj -c Release
 dotnet build tests/Tests.csproj -c Release
 tests\bin\Release\net48\Tests.exe
 ```
+
+Testleri hızlandırmak için parçalara bölüp aynı anda çalıştırabilirsiniz: `Tests.exe %TEMP% 1/4`, `Tests.exe %TEMP% 2/4`, …
 
 Testler gerçek arşivler üretir; bunun için WinRAR kurulu olmalıdır ve yaklaşık 1 GB geçici alan gerekir.
 ZIP testleri için `SEVENZIP` ortam değişkeni `7z.exe` ya da `7za.exe` yolunu göstermelidir; yoksa atlanırlar. `BUYUK=1` ise 5 GB'lık

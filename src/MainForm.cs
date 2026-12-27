@@ -23,6 +23,7 @@ namespace RarEritici
         readonly LanguageSwitch emptyLanguage = new LanguageSwitch(), readyLanguage = new LanguageSwitch();
 
         // Hazır
+        readonly TextLabel readyTitle = new TextLabel(Theme.Title, Theme.Text);
         readonly Card fileCard = new Card();
         readonly TextLabel fileName = new TextLabel(Theme.Strong, Theme.Text) { Flags = PathText };
         readonly TextLabel fileInfo = new TextLabel(Theme.Small, Theme.Muted) { Flags = PathText };
@@ -46,6 +47,8 @@ namespace RarEritici
         readonly Card waitCard = new Card { Line = Theme.Warning, Visible = false };
         readonly TextLabel waitReason = new TextLabel(Theme.Small, Theme.Muted);
         readonly FlatButton cancelButton = new FlatButton("", ButtonKind.Secondary);
+        readonly FlatButton pauseButton = new FlatButton("", ButtonKind.Secondary);
+        readonly FlatButton finishButton = new FlatButton("", ButtonKind.Secondary) { Visible = false };
 
         // Sonuç
         readonly IconCircle resultIcon = new IconCircle();
@@ -67,6 +70,7 @@ namespace RarEritici
         double nextSample, nextText;
         Stage pacedStage;
         Engine engine;
+        ResumeState resume;                         // Hazır ekrandaki arşiv yarım bırakıldıysa kaydı
         bool closeWhenStopped;
 
         public MainForm(string initial)
@@ -91,7 +95,7 @@ namespace RarEritici
             Put(emptyView, emptyLanguage, W - Pad - 136, 400, 136, 30);
 
             readyView = View();
-            Put(readyView, Say(new TextLabel(Theme.Title, Theme.Text), "Açmaya hazır", "Ready to extract"), Pad, 24, Inner - 146, 34);
+            Put(readyView, readyTitle, Pad, 24, Inner - 146, 34);
             Put(readyView, readyLanguage, W - Pad - 136, 26, 136, 30);
             Put(readyView, fileCard, Pad, 74, Inner, 76);
             Put(fileCard, new IconCircle(), 16, 16, 44, 44);
@@ -141,6 +145,8 @@ namespace RarEritici
             Put(waitCard, Say(new TextLabel(Theme.Strong, Theme.Warning), "Yazılamıyor, bekleniyor. Sorunu giderince kendiliğinden sürer.",
                 "Can't write, waiting. It resumes once the problem is fixed."), 16, 12, Inner - 32, 24);
             Put(waitCard, waitReason, 16, 38, Inner - 32, 22);
+            Put(workView, finishButton, Pad, H - Pad - 42, 236, 42);
+            Put(workView, pauseButton, W - Pad - 272, H - Pad - 42, 130, 42);
             Put(workView, cancelButton, W - Pad - 130, H - Pad - 42, 130, 42);
 
             resultView = View();
@@ -155,7 +161,6 @@ namespace RarEritici
             Say(drop, "Arşivi buraya sürükleyin ya da seçin", "Drop an archive here or choose one");
             Say(archiveButton, "Değiştir…", "Change…");
             Say(targetButton, "Konum seç…", "Browse…");
-            Say(startButton, "Aç ve arşivi sil", "Extract and delete archive");
             Say(rightCaption, "Arşivden silinen", "Deleted from archive");
             Say(speedCaption, "Hız", "Speed");
             Say(openButton, "Klasörü aç", "Open folder");
@@ -171,7 +176,12 @@ namespace RarEritici
             drop.Click += (s, e) => PickArchive();
             archiveButton.Click += (s, e) => PickArchive();
             newButton.Click += (s, e) => { Show(emptyView); drop.Focus(); };
-            retryButton.Click += (s, e) => { Show(readyView); startButton.Focus(); };
+            retryButton.Click += (s, e) =>
+            {
+                if (resume != null) { SetArchive(archive); return; } // Kayıt bu arada kullanılmış olabilir
+                Show(readyView);
+                startButton.Focus();
+            };
             openButton.Click += (s, e) => OpenFolder(resultPath.Text);
             targetButton.Click += (s, e) =>
             {
@@ -182,6 +192,19 @@ namespace RarEritici
             targetBox.TextChanged += (s, e) => startButton.Enabled = targetBox.Text.Trim() != "";
             startButton.Click += (s, e) => StartWork();
             cancelButton.Click += (s, e) => TryCancel();
+            pauseButton.Click += (s, e) =>
+            {
+                if (engine == null) return;
+                engine.Pause = !engine.Pause;
+                ShowProgress();
+            };
+            finishButton.Click += (s, e) =>
+            {
+                if (engine == null) return;
+                engine.StopAfterFile = !engine.StopAfterFile;
+                if (engine.StopAfterFile) engine.Pause = false; // Dosyanın bitmesi için sürmeli
+                ShowProgress();
+            };
             timer.Tick += (s, e) => ShowProgress();
             DragEnter += (s, e) =>
             {
@@ -202,7 +225,12 @@ namespace RarEritici
                 e.Cancel = true;
                 if (TryCancel()) closeWhenStopped = true;
             };
-            if (initial != null) Shown += (s, e) => SetArchive(initial);
+            Shown += (s, e) =>
+            {
+                if (initial != null) { SetArchive(initial); return; }
+                var left = ResumeState.Latest();
+                if (left != null) SetArchive(left.Archive);
+            };
         }
 
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.TitleBar(this); }
@@ -219,6 +247,8 @@ namespace RarEritici
             foreach (var apply in texts) apply();
             archiveButton.AccessibleName = Lang.T("Başka arşiv seç", "Choose another archive");
             targetBox.AccessibleName = Lang.T("Çıkarılacak klasör", "Extract to");
+            readyTitle.Text = resume != null ? Lang.T("Kaldığı yerden sürmeye hazır", "Ready to continue") : Lang.T("Açmaya hazır", "Ready to extract");
+            startButton.Text = resume != null ? Lang.T("Kaldığı yerden sürdür", "Continue") : Lang.T("Aç ve arşivi sil", "Extract and delete archive");
             bar.AccessibleName = Lang.T("İlerleme", "Progress");
             emptyLanguage.Sync();
             readyLanguage.Sync();
@@ -228,6 +258,11 @@ namespace RarEritici
 
         void ShowFileInfo()
         {
+            if (resume != null)
+            {
+                fileInfo.Text = Lang.T("Kalan: ", "Left: ") + Engine.Size(resume.Left) + "  •  " + Path.GetDirectoryName(archive);
+                return;
+            }
             bool parts = Regex.IsMatch(archive, @"(\.part\d+\.[^.\\]+|\.zip\.\d{3,}|\.z01)$", RegexOptions.IgnoreCase) || File.Exists(Path.ChangeExtension(archive, ".r00"));
             string size = parts ? Lang.T("Çok parçalı arşiv", "Multi-part archive") : File.Exists(archive) ? Engine.Size(new FileInfo(archive).Length) : "?";
             fileInfo.Text = size + "  •  " + Path.GetDirectoryName(archive);
@@ -266,13 +301,18 @@ namespace RarEritici
             try
             {
                 if (!File.Exists(path)) throw new RarException(Lang.T("Dosya bulunamadı: ", "File not found: ") + path);
-                path = Engine.FirstVolume(Path.GetFullPath(path));
-                string target = Engine.SuggestDestination(path);
+                path = Path.GetFullPath(path);
+                var left = ResumeState.Find(path);
+                path = left != null ? left.Archive : Engine.FirstVolume(path);
+                string target = left != null ? left.Destination : Engine.SuggestDestination(path);
+                resume = left;
+                targetBox.ReadOnly = left != null;
+                targetButton.Enabled = left == null;
                 fileName.Text = Path.GetFileName(path);
                 tips.SetToolTip(fileName, path);
                 tips.SetToolTip(fileInfo, path);
                 archive = path;
-                ShowFileInfo();
+                ApplyLanguage();
                 targetBox.Text = target;
                 Show(readyView);
                 startButton.Focus();
@@ -282,7 +322,8 @@ namespace RarEritici
 
         void StartWork()
         {
-            if (!Dialog.Confirm(this, Lang.T("Arşiv silinsin mi?", "Delete the archive?"),
+            // Sürdürülen işte silme zaten onaylanmıştı
+            if (resume == null && !Dialog.Confirm(this, Lang.T("Arşiv silinsin mi?", "Delete the archive?"),
                     Path.GetFileName(archive) + Lang.T(
                         " açılırken kalıcı olarak silinir, çöp kutusuna gitmez.\n\n" +
                         "Önce arşivin tamamı doğrulanır; bozuksa ya da yer yetmiyorsa hiçbir şey silinmez. " +
@@ -292,10 +333,14 @@ namespace RarEritici
                         "If you cancel or lose power after extraction has started, the remaining files can't be recovered."),
                     startButton.Text, Lang.T("Vazgeç", "Cancel"))) return;
             Engine work;
-            try { work = new Engine(archive, targetBox.Text) { AskPassword = AskPassword }; }
+            try
+            {
+                work = resume != null ? new Engine(resume) : new Engine(archive, targetBox.Text);
+                work.AskPassword = AskPassword;
+            }
             catch (Exception ex) { Dialog.Tell(this, Lang.T("Başlatılamadı", "Couldn't start"), ex.Message); return; }
             engine = work;
-            cancelButton.Enabled = true;
+            cancelButton.Enabled = pauseButton.Enabled = true;
             cancelButton.Text = Lang.T("İptal", "Cancel");
             bar.Advance(0, Theme.Accent);
             pacedStage = Stage.Idle;
@@ -318,15 +363,23 @@ namespace RarEritici
             var e = engine;
             if (e == null) return;
             bool extracting = e.Stage == Stage.Extracting || e.Stage == Stage.Done;
-            string wait = e.WaitReason;
+            bool pause = e.Pause, finishing = e.StopAfterFile;
+            finishButton.Visible = e.CanStop && !e.Cancel;
+            finishButton.Text = finishing ? Lang.T("Kapatmaktan vazgeç", "Don't close") : Lang.T("Bu dosyayı bitir ve kapat", "Finish this file and close");
+            string wait = pause ? null : e.WaitReason;
             double part = Math.Min(1, e.Processed / (double)Math.Max(1, e.Total));
             steps.Current = extracting ? 1 : 0;
-            workTitle.Text = extracting ? Lang.T("Dosyalar açılıyor", "Extracting files") : Lang.T("Arşiv doğrulanıyor", "Checking the archive");
-            workNote.Text = extracting
+            pauseButton.Text = pause ? Lang.T("Devam et", "Resume") : Lang.T("Duraklat", "Pause");
+            workTitle.Text = pause ? (e.Paused ? Lang.T("Duraklatıldı", "Paused") : Lang.T("Duraklatılıyor…", "Pausing…"))
+                : extracting ? Lang.T("Dosyalar açılıyor", "Extracting files") : Lang.T("Arşiv doğrulanıyor", "Checking the archive");
+            workNote.Text = pause && extracting
+                ? Lang.T("Kaldığı yerden sürebilmesi için programı kapatmayın.", "Keep the program open so it can pick up where it left off.")
+                : finishing ? Lang.T("Bu dosya bitince kapanır; sonra kaldığı yerden sürer.", "Closes after this file; you can continue later.")
+                : extracting
                 ? Lang.T("Arşiv açıldıkça siliniyor. Lütfen kapatmayın.", "The archive is being deleted as it goes. Please don't close.")
                 : Lang.T("Henüz hiçbir şey silinmiyor.", "Nothing is being deleted yet.");
             percent.Text = ProgressLine.Percent(part);
-            bar.Advance(part, wait == null ? Theme.Accent : Theme.Warning);
+            bar.Advance(part, pause ? Theme.Muted : wait == null ? Theme.Accent : Theme.Warning);
             currentFile.Text = e.CurrentFile;
             leftCaption.Text = extracting ? Lang.T("Yazılan", "Written") : Lang.T("Okunan", "Read");
             leftValue.Text = extracting ? Engine.Size(e.Written) + " / " + Engine.Size(e.UnpackedSize) : Engine.Size(e.Processed) + " / " + Engine.Size(e.Total);
@@ -334,7 +387,11 @@ namespace RarEritici
             if (wait != null) waitReason.Text = wait;
             waitCard.Visible = wait != null;
             speedCard.Visible = timeCard.Visible = wait == null;
-            ShowPace(e, extracting, wait != null);
+            ShowPace(e, extracting, pause || wait != null);
+            string problem = e.StopProblem;
+            if (problem == null) return;
+            e.StopProblem = null;
+            Dialog.Tell(this, Lang.T("Bırakılamadı, açma sürüyor", "Couldn't stop, still extracting"), problem);
         }
 
         void ShowPace(Engine e, bool extracting, bool waiting)
@@ -343,12 +400,12 @@ namespace RarEritici
             var stage = extracting ? Stage.Extracting : Stage.Verifying;
             if (waiting || stage != pacedStage)
             {
-                pacedStage = stage;
+                pacedStage = waiting ? Stage.Idle : stage; // Bekleme bitince ölçüm baştan başlar
                 speed.Reset();
                 progress.Reset();
                 nextSample = nextText = 0;
                 timeCaption.Text = extracting ? Lang.T("Tahmini kalan süre", "Estimated time left") : Lang.T("Doğrulama için tahmini süre", "Estimated time to verify");
-                speedValue.Text = timeValue.Text = Lang.T("Hesaplanıyor…", "Calculating…");
+                speedValue.Text = timeValue.Text = waiting ? "—" : Lang.T("Hesaplanıyor…", "Calculating…");
                 if (waiting) return;
             }
             if (now < nextSample) return;
@@ -365,13 +422,15 @@ namespace RarEritici
         bool TryCancel()
         {
             if (engine == null) return false;
+            string hint = engine.CanStop ? Lang.T("\n\nKayıpsız kapatmak için \"Bu dosyayı bitir ve kapat\" düğmesini kullanın.",
+                "\n\nTo close without losing anything, use \"Finish this file and close\".") : "";
             if (engine.Destroyed && !Dialog.Confirm(this, Lang.T("Kalan dosyalar kaybolur", "Remaining files will be lost"),
                     Lang.T("Arşivin bir kısmı silindi. Şimdi iptal ederseniz henüz çıkarılmamış dosyalar kurtarılamaz.",
-                        "Part of the archive has been deleted. If you cancel now, files not yet extracted can't be recovered."),
+                        "Part of the archive has been deleted. If you cancel now, files not yet extracted can't be recovered.") + hint,
                     Lang.T("Yine de iptal et", "Cancel anyway"), Lang.T("Devam etsin", "Keep going"))) return false;
             if (engine == null) return false; // Soru açıkken iş bitmiş olabilir
             engine.Cancel = true;
-            cancelButton.Enabled = false;
+            cancelButton.Enabled = pauseButton.Enabled = false;
             cancelButton.Text = Lang.T("Durduruluyor…", "Stopping…");
             return true;
         }
@@ -381,7 +440,7 @@ namespace RarEritici
             engine = null;
             timer.Stop();
             bool cancelled = error is OperationCanceledException;
-            if (closeWhenStopped && (error == null || cancelled)) { Close(); return; }
+            if ((error == null && (work.Stopped || work.StopAfterFile)) || (closeWhenStopped && (error == null || cancelled))) { Close(); return; }
             closeWhenStopped = false; // Hata varsa pencere kapanmaz, kullanıcı görsün
             bool folder = error == null || work.Destroyed, retry = !folder && File.Exists(archive);
             if (error == null)
