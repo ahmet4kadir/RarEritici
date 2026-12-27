@@ -60,6 +60,8 @@ Gereksinim: 64 bit Windows 10/11. `UnRAR64.dll`, `RarEritici.exe` ile aynı klas
   Yerine konamayacak tek kopyalar için kullanmayın.
 - Disk çıkarma sırasında dolarsa program durup bekler; yer açılınca kendiliğinden sürer.
 - **Duraklat** ile işlemi istediğiniz an durdurup kaldığı yerden sürdürebilirsiniz; bu sırada bilgisayar uyku moduna geçebilir.
+- Simge durumuna küçültünce program bildirim alanına (saatin yanına) iner ve çalışmayı sürdürür. Simgeye tıklayınca pencere açılır,
+  sağ tıklayınca duraklatılabilir. İş orada biterse klasör açılmaz, bildirim gelir.
 - **Bu dosyayı bitir ve kapat**, eldeki dosya bitince işi kaydedip programı kapatır. Programı yeniden açınca kalanı doğrulayıp
   sıradaki dosyadan sürer. ZIP'te ve solid olmayan RAR5'te vardır; solid, dosya adları şifreli ya da eski biçim (RAR4) arşivlerde
   sonraki dosyalar bırakılıp açılamayacağı için düğme görünmez. Arşivi ve çıkan klasörü bu arada taşımayın.

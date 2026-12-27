@@ -64,6 +64,8 @@ namespace RarEritici
 
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 50 };
         readonly List<Action> texts = new List<Action>();
+        readonly NotifyIcon tray = new NotifyIcon();   // Yalnızca pencere gizliyken görünür
+        bool trayExplained;
         string archive;
         readonly Pace speed = new Pace(), progress = new Pace(); // Hız okunan/yazılan veriden, süre arşivdeki konumdan
         readonly Stopwatch clock = new Stopwatch();
@@ -173,6 +175,23 @@ namespace RarEritici
             Show(emptyView);
             ResumeLayout(true);
 
+            tray.Icon = Icon;
+            var menu = new ContextMenuStrip();
+            var openItem = menu.Items.Add("", null, (s, e) => LeaveTray());
+            var pauseItem = menu.Items.Add("", null, (s, e) => TogglePause());
+            var exitItem = menu.Items.Add("", null, (s, e) => Close());
+            menu.Opening += (s, e) =>
+            {
+                openItem.Text = Lang.T("Göster", "Show");
+                pauseItem.Text = engine != null && engine.Pause ? Lang.T("Devam et", "Resume") : Lang.T("Duraklat", "Pause");
+                pauseItem.Visible = engine != null && !engine.Cancel;
+                exitItem.Text = Lang.T("Çıkış", "Exit");
+            };
+            tray.ContextMenuStrip = menu;
+            tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) LeaveTray(); };
+            tray.BalloonTipClicked += (s, e) => LeaveTray();
+            FormClosed += (s, e) => tray.Dispose();
+
             drop.Click += (s, e) => PickArchive();
             archiveButton.Click += (s, e) => PickArchive();
             newButton.Click += (s, e) => { Show(emptyView); drop.Focus(); };
@@ -192,12 +211,7 @@ namespace RarEritici
             targetBox.TextChanged += (s, e) => startButton.Enabled = targetBox.Text.Trim() != "";
             startButton.Click += (s, e) => StartWork();
             cancelButton.Click += (s, e) => TryCancel();
-            pauseButton.Click += (s, e) =>
-            {
-                if (engine == null) return;
-                engine.Pause = !engine.Pause;
-                ShowProgress();
-            };
+            pauseButton.Click += (s, e) => TogglePause();
             finishButton.Click += (s, e) =>
             {
                 if (engine == null) return;
@@ -234,6 +248,45 @@ namespace RarEritici
         }
 
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.TitleBar(this); }
+
+        /// <summary>Simge durumuna küçült düğmesi pencereyi görev çubuğu yerine bildirim alanına gönderir.</summary>
+        protected override void WndProc(ref Message m)
+        {
+            const int SysCommand = 0x112, Minimize = 0xF020;
+            if (m.Msg == SysCommand && ((int)m.WParam.ToInt64() & 0xFFF0) == Minimize) EnterTray();
+            else base.WndProc(ref m);
+        }
+
+        void EnterTray()
+        {
+            TrayText(engine == null ? "" : workTitle.Text);
+            tray.Visible = true;
+            Visible = false;
+            timer.Interval = 500; // Görünmeyen pencere boşuna çizilmesin
+            if (trayExplained) return;
+            trayExplained = true;
+            Notify(Lang.T("Burada çalışmayı sürdürüyor. Açmak için simgeye tıklayın.", "Still running here. Click the icon to open it."), ToolTipIcon.Info);
+        }
+
+        void LeaveTray()
+        {
+            if (!tray.Visible) return;
+            timer.Interval = 50;
+            Visible = true;
+            tray.Visible = false;
+            Activate();
+        }
+
+        void TrayText(string state) => tray.Text = state == "" ? "RarEritici" : "RarEritici: " + state; // En çok 63 karakter
+
+        void Notify(string text, ToolTipIcon icon) => tray.ShowBalloonTip(5000, "RarEritici", text, icon);
+
+        void TogglePause()
+        {
+            if (engine == null || engine.Cancel) return;
+            engine.Pause = !engine.Pause;
+            ShowProgress();
+        }
 
         /// <summary>Metni iki dilde kaydeder; ApplyLanguage geçerli dili yazar.</summary>
         Control Say(Control c, string turkish, string english)
@@ -388,9 +441,11 @@ namespace RarEritici
             waitCard.Visible = wait != null;
             speedCard.Visible = timeCard.Visible = wait == null;
             ShowPace(e, extracting, pause || wait != null);
+            if (tray.Visible) TrayText(workTitle.Text + " " + percent.Text);
             string problem = e.StopProblem;
             if (problem == null) return;
             e.StopProblem = null;
+            LeaveTray();
             Dialog.Tell(this, Lang.T("Bırakılamadı, açma sürüyor", "Couldn't stop, still extracting"), problem);
         }
 
@@ -422,6 +477,7 @@ namespace RarEritici
         bool TryCancel()
         {
             if (engine == null) return false;
+            if (engine.Destroyed) LeaveTray(); // Soru görünür olsun
             string hint = engine.CanStop ? Lang.T("\n\nKayıpsız kapatmak için \"Bu dosyayı bitir ve kapat\" düğmesini kullanın.",
                 "\n\nTo close without losing anything, use \"Finish this file and close\".") : "";
             if (engine.Destroyed && !Dialog.Confirm(this, Lang.T("Kalan dosyalar kaybolur", "Remaining files will be lost"),
@@ -472,7 +528,13 @@ namespace RarEritici
             newButton.Left = Theme.S(folder || retry ? W / 2 - 156 : (W - 150) / 2);
             Show(resultView);
             (folder ? openButton : retry ? retryButton : newButton).Focus();
-            if (error == null) OpenFolder(work.Destination);
+            if (tray.Visible)
+            {
+                // Oyun ya da film oynarken klasör öne çıkmasın, bildirim yeter
+                TrayText(resultTitle.Text);
+                Notify(resultTitle.Text + ": " + Path.GetFileName(work.Destination), error == null ? ToolTipIcon.Info : ToolTipIcon.Warning);
+            }
+            else if (error == null) OpenFolder(work.Destination);
         }
 
         static void OpenFolder(string path)
@@ -480,6 +542,6 @@ namespace RarEritici
             try { Process.Start("explorer.exe", "\"" + path + "\""); } catch (Exception) { }
         }
 
-        string AskPassword(bool wrong) => (string)Invoke((Func<string>)(() => Dialog.Password(this, wrong)));
+        string AskPassword(bool wrong) => (string)Invoke((Func<string>)(() => { LeaveTray(); return Dialog.Password(this, wrong); }));
     }
 }

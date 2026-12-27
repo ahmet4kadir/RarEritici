@@ -60,6 +60,8 @@ Requires 64-bit Windows 10/11. Keep `UnRAR64.dll` in the same folder as `RarErit
   Don't use it on irreplaceable, only copies.
 - If the disk fills up during extraction, the app pauses and continues by itself once space is available.
 - **Pause** stops the work at any time and **Resume** picks up where it left off; the computer may sleep in between.
+- Minimizing sends the app to the notification area (next to the clock), where it keeps working. Click the icon to bring the window
+  back, right-click it to pause. If the job finishes there, you get a notification and the folder isn't opened.
 - **Finish this file and close** saves the job once the current file is done and closes the app. When you open the app again, it checks
   the rest and continues with the next file. Available for ZIP and non-solid RAR5; the button is hidden for solid archives, encrypted
   file names and the old RAR4 format, where the remaining files couldn't be opened later. Don't move the archive or the output folder meanwhile.
